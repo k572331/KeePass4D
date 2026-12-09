@@ -189,7 +189,7 @@ const
 
 type
   TAes256KeyBlob = record
-    Header  : TBlobHeader;
+    Header  : BLOBHEADER;
     KeySize : DWORD;
     KeyData : array[0..31] of Byte;
   end;

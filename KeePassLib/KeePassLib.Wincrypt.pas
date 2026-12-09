@@ -988,7 +988,7 @@ function CryptDeriveKey(hProv: HCRYPTPROV; Algid: TAlgID;
 function CryptDestroyKey(hKey: HCRYPTKEY): BOOL; stdcall;
 
 // #if (NTDDI_VERSION >= NTDDI_WINXP)
-function CryptSetKeyParam(hKey: HCRYPTKEY; dwParam: DWORD; pbData: PBYTE;
+function CryptSetKeyParam(hKey: HCRYPTKEY; dwParam: DWORD; const pbData;
   dwFlags: DWORD): BOOL; stdcall;
 // #endif //(NTDDI_VERSION >= NTDDI_WINXP)
 
@@ -1001,7 +1001,7 @@ function CryptSetHashParam(hHash: HCRYPTHASH; dwParam: DWORD;
 // #endif //(NTDDI_VERSION >= NTDDI_WINXP)
 
 function CryptGetHashParam(hHash: HCRYPTHASH; dwParam: DWORD;
-  out pbData: PBYTE; var pdwDataLen: DWORD; dwFlags: DWORD): BOOL; stdcall;
+  var pbData; var pdwDataLen: DWORD; dwFlags: DWORD): BOOL; stdcall;
 
 // #if (NTDDI_VERSION >= NTDDI_WINXP)
 function CryptSetProvParam(hProv: HCRYPTPROV; dwParam: DWORD;
@@ -1020,20 +1020,20 @@ function CryptGetUserKey(hProv: HCRYPTPROV; dwKeySpec: DWORD;
 function CryptExportKey(hKey: HCRYPTKEY; hExpKey: HCRYPTKEY; dwBlobType: DWORD;
   dwFlags: DWORD; out pbData: PBYTE; pdwDataLen: PDWORD): BOOL; stdcall;
 
-function CryptImportKey(hProv: HCRYPTPROV; const pbData: PBYTE; dwDataLen: DWORD;
+function CryptImportKey(hProv: HCRYPTPROV; const pbData; dwDataLen: DWORD;
   hPubKey: HCRYPTKEY; dwFlags: DWORD; out phKey: HCRYPTKEY): BOOL; stdcall;
 
 function CryptEncrypt(hKey: HCRYPTKEY; hHash: HCRYPTHASH; &Final: BOOL;
-  dwFlags: DWORD; pbData: PBYTE; pdwDataLen: PDWORD;
+  dwFlags: DWORD; var pbData; var pdwDataLen: DWORD;
   dwBufLen: DWORD): BOOL; stdcall;
 
 function CryptDecrypt(hKey: HCRYPTKEY; hHash: HCRYPTHASH; &Final: BOOL;
-  dwFlags: DWORD; pbData: PBYTE; pdwDataLen: PDWORD): BOOL; stdcall;
+  dwFlags: DWORD; var pbData; var pdwDataLen: DWORD): BOOL; stdcall;
 
 function CryptCreateHash(hProv: HCRYPTPROV; Algid: TAlgID; hKey: HCRYPTKEY;
   dwFlags: DWORD; out phHash: HCRYPTHASH): BOOL stdcall;
 
-function CryptHashData(hHash: HCRYPTHASH; const pbData: PBYTE; dwDataLen: DWORD;
+function CryptHashData(hHash: HCRYPTHASH; const pbData; dwDataLen: DWORD;
   dwFlags: DWORD): BOOL; stdcall;
 
 function CryptHashSessionKey(hHash: HCRYPTHASH; hKey: HCRYPTKEY;
@@ -1149,13 +1149,11 @@ function CryptContextAddRef(hProv: HCRYPTPROV; pdwReserved: PDWORD; dwFlags: DWO
 
 function CryptDuplicateHash(hHash: HCRYPTHASH; pdwReserved: PDWORD;
   dwFlags: DWORD; out phHash: HCRYPTHASH): BOOL; stdcall;
-function CryptVerifySignatureW(hHash: HCRYPTHASH; pbSignature: Pointer;
-  dwSigLen: DWORD; hPubKey: HCRYPTKEY; const sDescription: LPCWSTR;
-  dwFlags: DWORD): BOOL; stdcall;
-
 function CryptDuplicateKey(hKey: HCRYPTKEY; pdwReserved: PDWORD; dwFlags: DWORD;
   out phKey: HCRYPTKEY): BOOL; stdcall;
-
+//function CryptVerifySignatureW(hHash: HCRYPTHASH; pbSignature: Pointer;
+//  dwSigLen: DWORD; hPubKey: HCRYPTKEY; const sDescription: LPCWSTR;
+//  dwFlags: DWORD): BOOL; stdcall;
 { dpapi.h }
 
 const

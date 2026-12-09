@@ -955,7 +955,7 @@ end;
 function TCapiSymmetricAlgorithm.RawDecryptBlocks(Buffer: TBytes; Offset,
   Count: Integer): Integer;
 var
-  DataLength: Integer;
+  DataLength: DWORD;
 begin
   DataLength := Count;
 
