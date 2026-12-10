@@ -1,0 +1,172 @@
+"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
+
+Requires: pip install pykeepass pycryptodomex
+Usage:    python gen_kdbx.py <output dir>
+"""
+import base64, gzip, hashlib, os, struct, sys, uuid
+from xml.sax.saxutils import escape
+from Cryptodome.Cipher import AES, Salsa20
+from pykeepass import create_database
+
+PW = 'p\u00e4ssw\u00f6rd\u20ac'
+BIN1 = b'hello binary\x00\x01\x02' * 200
+BIN2 = os.urandom(1500)
+
+# (group path, title, user, password, url, notes, custom fields, [(binary name, data)], history passwords)
+ENTRIES = [
+    ('Internet', 'Title1', 'user1', 'pw-\u00e4\u00f6\u00fc', 'http://a.b', 'line1\nline2',
+     {'Custom': 'Value1', 'Secret': 'S3cr3t'}, [('a.bin', BIN1)], ['old1', 'old2']),
+    ('Internet/Sub', 'Nested', 'u2', 'pw2', '', '', {}, [('b.bin', BIN2), ('a.bin', BIN1)], []),
+    ('', 'Root entry', 'root', 'r00t', 'https://x', 'n', {'k': 'v'}, [], ['h1']),
+]
+GROUPS = ['Internet', 'Internet/Sub']
+
+
+def sha8(b):
+    return hashlib.sha256(b).hexdigest()[:8]
+
+
+def expected(path):
+    lines = ['G|' + g for g in GROUPS]
+    for g, t, u, p, url, notes, cf, bins, hist in ENTRIES:
+        fields = ';'.join('%s=%s' % kv for kv in sorted(cf.items()))
+        bs = ';'.join('%s:%d:%s' % (n, len(d), sha8(d)) for n, d in sorted(bins))
+        lines.append('E|%s|%s|%s|%s|%s|%s|%d|%s|%s' % (
+            g, t, u, p, url, notes.replace('\n', '\\n'), len(hist), fields, bs))
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(sorted(lines)) + '\n')
+
+
+def make_v4(path, kdf, cipher):
+    kp = create_database(path, password=PW)
+    kdb = kp.kdbx.header.value.dynamic_header
+    d = kdb.kdf_parameters.data.dict
+    if kdf == 'argon2id':
+        d['$UUID'].value = bytes.fromhex('9E298B1956DB4773B23DFC3EC6F0A1E6')
+    d['M'].value = 2 * 1024 * 1024
+    d['I'].value = 3
+    d['P'].value = 2
+    if cipher == 'chacha20':
+        kdb.cipher_id.data = 'chacha20'
+        kdb.encryption_iv.data = os.urandom(12)
+    groups = {'': kp.root_group}
+    for g in GROUPS:
+        parent, _, name = g.rpartition('/')
+        groups[g] = kp.add_group(groups[parent], name)
+    for g, t, u, p, url, notes, cf, bins, hist in ENTRIES:
+        e = kp.add_entry(groups[g], t, u, hist[0] if hist else p, url, notes=notes)
+        for h in hist[1:] + ([p] if hist else []):
+            e.save_history()
+            e.password = h
+        for k, v in cf.items():
+            e.set_custom_property(k, v, protect=(k == 'Secret'))
+        for n, data in bins:
+            bid = kp.add_binary(data, compressed=False, protected=(n == 'a.bin'))
+            e.add_attachment(bid, n)
+    kp.save()
+    expected(path + '.expected')
+
+
+def hashed_blocks(data):
+    out = b''
+    idx = 0
+    for i in range(0, len(data), 1024 * 1000):
+        blk = data[i:i + 1024 * 1000]
+        out += struct.pack('<I', idx) + hashlib.sha256(blk).digest() + struct.pack('<i', len(blk)) + blk
+        idx += 1
+    return out + struct.pack('<I', idx) + b'\0' * 32 + struct.pack('<i', 0)
+
+
+def make_v3(path):
+    rounds = 2000
+    master_seed, tseed, iv = os.urandom(32), os.urandom(32), os.urandom(16)
+    psk, start = os.urandom(32), os.urandom(32)
+    sal = Salsa20.new(key=hashlib.sha256(psk).digest(), nonce=bytes.fromhex('E830094B97205D2A'))
+    b64 = lambda b: base64.b64encode(b).decode()
+    prot = lambda s: b64(sal.encrypt(s.encode('utf-8')))
+    T = '2024-01-02T03:04:05Z'
+    times = ('<Times><CreationTime>%s</CreationTime><LastModificationTime>%s</LastModificationTime>'
+             '<LastAccessTime>%s</LastAccessTime><ExpiryTime>%s</ExpiryTime><Expires>False</Expires>'
+             '<UsageCount>0</UsageCount><LocationChanged>%s</LocationChanged></Times>' % (T, T, T, T, T))
+    pool = []
+    for _, _, _, _, _, _, _, bins, _ in ENTRIES:
+        for n, d in bins:
+            if d not in pool:
+                pool.append(d)
+    meta = ('<Meta><Generator>gen_kdbx</Generator><DatabaseName>Test v3</DatabaseName>'
+            '<DatabaseNameChanged>%s</DatabaseNameChanged><MasterKeyChanged>%s</MasterKeyChanged>'
+            '<MasterKeyChangeRec>90</MasterKeyChangeRec><MasterKeyChangeForce>-1</MasterKeyChangeForce>'
+            '<MemoryProtection><ProtectTitle>False</ProtectTitle><ProtectUserName>False</ProtectUserName>'
+            '<ProtectPassword>True</ProtectPassword><ProtectURL>False</ProtectURL>'
+            '<ProtectNotes>False</ProtectNotes></MemoryProtection><HistoryMaxItems>10</HistoryMaxItems>'
+            '<HistoryMaxSize>6291456</HistoryMaxSize><Binaries>' % (T, T))
+    # Meta binaries are protected values too: they come first in document order
+    for i, d in enumerate(pool):
+        meta += '<Binary ID="%d" Compressed="True" Protected="True">%s</Binary>' % (
+            i, b64(sal.encrypt(gzip.compress(d))))
+    meta += '</Binaries></Meta>'
+
+    def entry(t, u, p, url, notes, cf, bins):
+        x = '<Entry><UUID>%s</UUID><IconID>0</IconID>%s' % (b64(uuid.uuid4().bytes), times)
+        for k, v, pr in [('Title', t, 0), ('UserName', u, 0), ('Password', p, 1), ('URL', url, 0), ('Notes', notes, 0)] \
+                + [(k, v, int(k == 'Secret')) for k, v in cf.items()]:
+            val = ('<Value Protected="True">%s</Value>' % prot(v)) if pr else '<Value>%s</Value>' % escape(v)
+            x += '<String><Key>%s</Key>%s</String>' % (k, val)
+        for n, d in bins:
+            x += '<Binary><Key>%s</Key><Value Ref="%d"/></Binary>' % (n, pool.index(d))
+        return x
+
+    groups = {}
+
+    def render(e):
+        g, t, u, p, url, notes, cf, bins, hist = e
+        x = entry(t, u, p, url, notes, cf, bins)
+        if hist:
+            x += '<History>' + ''.join(entry(t, u, h, url, notes, cf, bins) + '</Entry>' for h in hist) + '</History>'
+        return x + '</Entry>'
+
+    def group(path):
+        name = path.rpartition('/')[2] or 'Root'
+        x = '<Group><UUID>%s</UUID><Name>%s</Name><IconID>0</IconID>%s' % (b64(uuid.uuid4().bytes), name, times)
+        # the Salsa20 stream is order dependent: render entries exactly once, in document order
+        for e in ENTRIES:
+            if e[0] == path:
+                x += render(e)
+        for g in GROUPS:
+            if g.rpartition('/')[0] == path:
+                x += group(g)
+        return x + '</Group>'
+
+    xml = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?><KeePassFile>' + meta + '<Root>' + group('')
+           + '<DeletedObjects><DeletedObject><UUID>%s</UUID><DeletionTime>%s</DeletionTime></DeletedObject>'
+             '</DeletedObjects></Root></KeePassFile>' % (b64(uuid.uuid4().bytes), T))
+
+    ck = hashlib.sha256(hashlib.sha256(PW.encode('utf-8')).digest()).digest()
+    ecb = AES.new(tseed, AES.MODE_ECB)
+    for _ in range(rounds):
+        ck = ecb.encrypt(ck)
+    tk = hashlib.sha256(ck).digest()
+    mk = hashlib.sha256(master_seed + tk).digest()
+
+    def fld(i, d):
+        return bytes([i]) + struct.pack('<H', len(d)) + d
+    hdr = struct.pack('<IIHH', 0x9AA2D903, 0xB54BFB67, 1, 3)
+    hdr += fld(2, bytes.fromhex('31C1F2E6BF714350BE5805216AFC5AFF')) + fld(3, struct.pack('<I', 1))
+    hdr += fld(4, master_seed) + fld(5, tseed) + fld(6, struct.pack('<Q', rounds)) + fld(7, iv)
+    hdr += fld(8, psk) + fld(9, start) + fld(10, struct.pack('<I', 2)) + fld(0, b'\r\n\r\n')
+    payload = start + hashed_blocks(gzip.compress(xml.encode('utf-8')))
+    pad = 16 - len(payload) % 16
+    payload += bytes([pad]) * pad
+    with open(path, 'wb') as f:
+        f.write(hdr + AES.new(mk, AES.MODE_CBC, iv).encrypt(payload))
+    expected(path + '.expected')
+
+
+if __name__ == '__main__':
+    out = sys.argv[1]
+    os.makedirs(out, exist_ok=True)
+    make_v4(os.path.join(out, 'v4_argon2d_aes.kdbx'), 'argon2d', 'aes')
+    make_v4(os.path.join(out, 'v4_argon2id_chacha.kdbx'), 'argon2id', 'chacha20')
+    make_v3(os.path.join(out, 'v3_aeskdf.kdbx'))
+    with open(os.path.join(out, 'password.txt'), 'w', encoding='utf-8', newline='') as f:
+        f.write(PW)
