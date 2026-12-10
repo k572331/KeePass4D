@@ -10,22 +10,20 @@ object MainForm: TMainForm
   Font.Height = -10
   Font.Name = 'Tahoma'
   Font.Style = []
-  OldCreateOrder = False
   ShowHint = True
   OnCreate = FormCreate
   OnDestroy = FormDestroy
-  PixelsPerInch = 96
   TextHeight = 12
   object ActionMainMenuBar: TActionMainMenuBar
     Left = 0
     Top = 0
     Width = 506
-    Height = 27
+    Height = 25
     UseSystemFont = False
     ActionManager = ActionManager
     Caption = 'ActionMainMenuBar'
     Color = clMenuBar
-    ColorMap.DisabledFontColor = 7171437
+    ColorMap.DisabledFontColor = 10461087
     ColorMap.HighlightColor = clWhite
     ColorMap.BtnSelectedFont = clBlack
     ColorMap.UnusedColor = clWhite
@@ -51,13 +49,13 @@ object MainForm: TMainForm
   end
   object MainActionToolBar: TActionToolBar
     Left = 0
-    Top = 27
+    Top = 25
     Width = 506
     Height = 26
     ActionManager = ActionManager
     Caption = 'MainActionToolBar'
     Color = clMenuBar
-    ColorMap.DisabledFontColor = 7171437
+    ColorMap.DisabledFontColor = 10461087
     ColorMap.HighlightColor = clWhite
     ColorMap.BtnSelectedFont = clBlack
     ColorMap.UnusedColor = clWhite
@@ -125,7 +123,7 @@ object MainForm: TMainForm
     Left = 168
     Top = 64
     Bitmap = {
-      494C0101020008000C0010001000FFFFFFFFFF10FFFFFFFFFFFFFFFF424D3600
+      494C010102000800040010001000FFFFFFFFFF10FFFFFFFFFFFFFFFF424D3600
       0000000000003600000028000000400000001000000001002000000000000010
       0000000000000000000000000000000000000000000000000000000000000000
       0000000000000000000000000000000000000000000000000000000000000000
