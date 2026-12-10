@@ -1,4 +1,4 @@
-﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{769A615B-6A44-4F28-BD43-CB1692D63D74}</ProjectGuid>
         <ProjectVersion>17.2</ProjectVersion>
@@ -88,6 +88,9 @@
         <DCCReference Include="KeePassLib\KeePassLib.Wincrypt.pas"/>
         <DCCReference Include="KeePassLib\System.Security.Cryptography.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.BCrypt.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Crypto.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Argon2.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Model.pas"/>
         <DCCReference Include="Forms\PasswordUnit.pas">
             <Form>PasswordForm</Form>
             <FormType>dfm</FormType>

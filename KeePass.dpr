@@ -7,6 +7,9 @@ uses
   KeePassLib.Wincrypt in 'KeePassLib\KeePassLib.Wincrypt.pas',
   System.Security.Cryptography in 'KeePassLib\System.Security.Cryptography.pas',
   KeePassLib.BCrypt in 'KeePassLib\KeePassLib.BCrypt.pas',
+  KeePassLib.Crypto in 'KeePassLib\KeePassLib.Crypto.pas',
+  KeePassLib.Argon2 in 'KeePassLib\KeePassLib.Argon2.pas',
+  KeePassLib.Model in 'KeePassLib\KeePassLib.Model.pas',
   PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm};
 
 {$R *.res}
