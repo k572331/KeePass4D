@@ -40,7 +40,7 @@ implementation
 
 uses
   Winapi.Windows, System.IOUtils, System.DateUtils, System.Generics.Collections,
-  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes;
+  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes, PwGenUnit;
 
 const
   StdKeys: array[0..4] of string = ('Title', 'UserName', 'Password', 'URL', 'Notes');
@@ -434,6 +434,18 @@ begin
         EdPass2.PasswordChar := C;
       end).Click;
     SetPwChar(False);
+    AddButton(Tab, 'Generate...', 330, 98, 72,
+      procedure
+      var
+        Pw: string;
+      begin
+        if PwGenDialog(F, Pw) then
+        begin
+          EdPass.Text := Pw;
+          EdPass2.Text := Pw;
+          WipeString(Pw);
+        end;
+      end);
     AddLabel(Tab, 'URL', 8, 130);
     EdUrl := AddEdit(Tab, 92, 130, 310, E.URL);
     AddLabel(Tab, 'Notes', 8, 160);

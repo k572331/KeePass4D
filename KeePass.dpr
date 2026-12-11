@@ -12,7 +12,10 @@ uses
   KeePassLib.Model in 'KeePassLib\KeePassLib.Model.pas',
   KeePassLib.Keys in 'KeePassLib\KeePassLib.Keys.pas',
   PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm},
-  EditUnit in 'Forms\EditUnit.pas';
+  EditUnit in 'Forms\EditUnit.pas',
+  KeePassLib.Search in 'KeePassLib\KeePassLib.Search.pas',
+  KeePassLib.PwGen in 'KeePassLib\KeePassLib.PwGen.pas',
+  PwGenUnit in 'Forms\PwGenUnit.pas';
 
 {$R *.res}
 

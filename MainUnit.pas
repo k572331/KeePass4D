@@ -23,7 +23,7 @@ uses
   PasswordUnit, System.Actions, Vcl.ActnList, Vcl.ToolWin, Vcl.ActnMan,
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
-  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model;
+  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
@@ -62,6 +62,14 @@ type
     FAttachments, FHistory: TListView;
     FClipTimer: TTimer;
     FClipText: string;
+    FSearchParams: TPwSearchParams;
+    FAllGroups, FSkipBin, FSearchActive: Boolean;
+    FMiFind, FMiClearSearch: TMenuItem;
+    procedure FillEntryList(Items: TList<TPwEntry>);
+    procedure RunSearch;
+    procedure FindClick(Sender: TObject);
+    procedure ClearSearchClick(Sender: TObject);
+    procedure GeneratorClick(Sender: TObject);
     procedure BuildUi;
     function AddLabeledEdit(Parent: TWinControl; const Caption: string; Top: Integer): TEdit;
     procedure FillTree;
@@ -117,7 +125,7 @@ implementation
 {$R *.dfm}
 
 uses
-  KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit;
+  KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit;
 
 const
   ClipboardClearSeconds = 15;
@@ -319,6 +327,26 @@ end;
 procedure TMainForm.TreeChange(Sender: TObject; Node: TTreeNode);
 var
   Group: TPwGroup;
+  Items: TList<TPwEntry>;
+begin
+  FSearchActive := False;
+  Items := TList<TPwEntry>.Create;
+  try
+    if (Node <> nil) and (Node.Data <> nil) then
+    begin
+      Group := TPwGroup(Node.Data);
+      Items.AddRange(Group.Entries);
+    end;
+    FillEntryList(Items);
+  finally
+    Items.Free;
+  end;
+  StatusBar.Panels[0].Text := Format('%d entries', [FEntries.Items.Count]);
+  UpdateUi;
+end;
+
+procedure TMainForm.FillEntryList(Items: TList<TPwEntry>);
+var
   E: TPwEntry;
   Item: TListItem;
 begin
@@ -326,9 +354,7 @@ begin
   try
     FEntries.Items.Clear;
     ShowEntry(nil);
-    if (Node = nil) or (Node.Data = nil) then Exit;
-    Group := TPwGroup(Node.Data);
-    for E in Group.Entries do
+    for E in Items do
     begin
       Item := FEntries.Items.Add;
       Item.Caption := E.Title;
@@ -340,8 +366,53 @@ begin
   finally
     FEntries.Items.EndUpdate;
   end;
-  StatusBar.Panels[0].Text := Format('%d entries', [FEntries.Items.Count]);
+end;
+
+procedure TMainForm.RunSearch;
+var
+  Results: TList<TPwEntry>;
+  P: TPwSearchParams;
+  Start: TPwGroup;
+begin
+  P := FSearchParams;
+  if FAllGroups then Start := FKdbx.Database.RootGroup else Start := CurrentGroup;
+  if FSkipBin then P.ExcludeGroup := FKdbx.GetRecycleBin(False) else P.ExcludeGroup := nil;
+  Results := SearchEntries(Start, P);
+  try
+    FillEntryList(Results);
+    FSearchActive := True;
+    StatusBar.Panels[0].Text := Format('Search "%s": %d results', [P.SearchString, Results.Count]);
+  finally
+    Results.Free;
+  end;
   UpdateUi;
+end;
+
+procedure TMainForm.FindClick(Sender: TObject);
+begin
+  if not FKdbx.IsOpen then Exit;
+  if FindDialog(Self, FSearchParams, FAllGroups, FSkipBin) then
+    RunSearch;
+end;
+
+procedure TMainForm.ClearSearchClick(Sender: TObject);
+begin
+  if FSearchActive and FKdbx.IsOpen then
+  begin
+    FSearchActive := False;
+    ShowGroup(nil);
+  end;
+end;
+
+procedure TMainForm.GeneratorClick(Sender: TObject);
+var
+  Pw: string;
+begin
+  if PwGenDialog(Self, Pw) then
+  begin
+    CopyToClipboard(Pw);
+    WipeString(Pw);
+  end;
 end;
 
 function TMainForm.CurrentEntry: TPwEntry;
@@ -452,6 +523,8 @@ end;
 
 procedure TMainForm.CloseDatabase;
 begin
+  FSearchActive := False;
+  FSearchParams := TPwSearchParams.Default;
   FTree.Items.Clear;
   FEntries.Items.Clear;
   ShowEntry(nil);
@@ -513,6 +586,14 @@ begin
   FMiEntry[1] := AddMenuItem(M, '&Edit entry...', EditEntryClick, ShortCut(VK_RETURN, []));
   FMiEntry[2] := AddMenuItem(M, '&Delete entry', DeleteEntryClick, ShortCut(VK_DELETE, []));
   FMiEntry[3] := AddMenuItem(M, '&Move entry...', MoveEntryClick);
+  AddMenuItem(M, '-', nil);
+  FMiFind := AddMenuItem(M, '&Find...', FindClick, ShortCut(Ord('F'), [ssCtrl]));
+  FMiClearSearch := AddMenuItem(M, 'C&lear search', ClearSearchClick, ShortCut(VK_ESCAPE, []));
+
+  M := TMenuItem.Create(Self);
+  M.Caption := '&Tools';
+  FMenu.Items.Add(M);
+  AddMenuItem(M, '&Password generator...', GeneratorClick, ShortCut(Ord('G'), [ssCtrl]));
   Menu := FMenu;
 end;
 
@@ -527,6 +608,8 @@ begin
   FMiSave.Enabled := Open;
   FMiSaveAs.Enabled := Open;
   FMiClose.Enabled := Open;
+  FMiFind.Enabled := Open;
+  FMiClearSearch.Enabled := Open and FSearchActive;
   for M in FMiGroup do M.Enabled := Open;
   for M in FMiEntry do M.Enabled := Open and (CurrentGroup <> nil);
   FMiEntry[1].Enabled := HasEntry;
@@ -552,7 +635,11 @@ procedure TMainForm.ShowGroup(Select: TPwEntry);
 var
   I: Integer;
 begin
-  TreeChange(FTree, FTree.Selected);
+  // Editing while a search is shown refreshes the results instead of leaving them.
+  if FSearchActive then
+    RunSearch
+  else
+    TreeChange(FTree, FTree.Selected);
   if Select <> nil then
     for I := 0 to FEntries.Items.Count - 1 do
       if FEntries.Items[I].Data = Select then
@@ -922,6 +1009,8 @@ end;
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
   FKdbx := TKdbxFile.Create;
+  FSearchParams := TPwSearchParams.Default;
+  FSkipBin := True;
   BuildUi;
   BuildMenu;
   OnCloseQuery := FormCloseQuery;
