@@ -1,5 +1,66 @@
-# Todo list
+# Todo list / Roadmap
 
-## v1.0
+Goal: feature parity with KeePass 2.62 (sources: `KeePass-2.62-Source`).
+Status: **done** / **partial** / **open**.
 
-* Reading and KeePass Kdbx & Kdb files.
+## Done
+
+* KDBX 3.x / 4.x read, KDBX 4.1 write (AES, ChaCha20; AES-KDF, Argon2d, Argon2id; GZip)
+* Composite key: password + key file (XML v1/v2, raw32, hex64, any file)
+* Key file generation, change master key
+* Data model: groups, entries, history, custom fields, attachments, recycle bin, custom icons, deleted objects
+* Group/entry add, edit, delete, move, duplicate; context menus (entry list, group tree)
+* Search (terms, phrases, exclusion, scope), password generator (character sets)
+* Clipboard copy with automatic clearing
+
+## Priority 1 - data safety and core workflow
+
+| Feature | Status |
+|---|---|
+| Preserve unknown Meta/XML elements, group tags, previous parent group, black Meta colour on save | open |
+| Keep KDBX version on save (currently always upgraded to 4.1) | open |
+| Undo / redo of edits | open |
+| Auto-lock on inactivity / minimise / session lock | open |
+| Configurable clipboard timeout (currently fixed) | partial |
+| Windows user account key component (DPAPI) | open |
+| Empty recycle bin, recycle bin options, create bin if missing in settings | partial |
+| Entry history UI: restore / delete history items | partial |
+| Database settings dialog (name, description, cipher, KDF parameters, history limits, recycle bin) | open |
+| File locking / detect external change before save, backup of previous file | open |
+| Recent files list, remember last database | open |
+
+## Priority 2 - productivity
+
+| Feature | Status |
+|---|---|
+| Import / export: CSV, KeePass XML, KDBX 1.x/2.x (KDB) | open |
+| KDB (KeePass 1.x) read/write, ArcFour inner stream | open |
+| TOTP / HMAC-OTP (KeePass 2.62 entry fields) | open |
+| Auto-Type (global hotkey, sequences, window matching) | open |
+| Field references (`{REF:...}`) and placeholders | open |
+| Column selection, sorting, resizable/optional columns in the entry list | open |
+| Entry templates | open |
+| Tags editing, entry colours, expiry overview, quick searches (expired, soon expiring) | partial |
+| Pattern-based password generator, profiles, quality estimation in dialogs | partial |
+| Regex / XPath search, search in history | open |
+| Drag and drop (entries, groups, files) | open |
+| Multi-select and bulk edit of entries | open |
+| Password quality bar in entry editor | open |
+
+## Priority 3 - extras
+
+| Feature | Status |
+|---|---|
+| Triggers, plugins | open |
+| Sync / merge of databases | open |
+| Print / reports, password quality report, duplicate passwords | open |
+| URL overrides, built-in/custom URL schemes | open |
+| Options dialog (security, interface, integration), translations | open |
+| Entropy-based key file creation via UI polish, key provider plugins | partial |
+| Command line options, single-instance, installer | open |
+| Secure desktop for master key entry | open |
+
+## Tests
+
+* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`
+* Open: automated test runner script, interactive UI tests (dialogs/context menus not tested by hand), CI
