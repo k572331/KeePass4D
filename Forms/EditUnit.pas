@@ -33,6 +33,8 @@ function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string
 /// Group tree; the group Exclude and its subtree are not offered. Nil on cancel.
 function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
 function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+/// New password and/or key file for the open database; False on cancel.
+function ChangeMasterKeyDialog(AOwner: TComponent; out Password, KeyFile: string): Boolean;
 function AddAttachmentDialog(AOwner: TComponent; E: TPwEntry): Boolean;
 procedure SaveAttachmentDialog(AOwner: TComponent; E: TPwEntry; const Key: string);
 
@@ -40,7 +42,8 @@ implementation
 
 uses
   Winapi.Windows, System.IOUtils, System.DateUtils, System.Generics.Collections,
-  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes, PwGenUnit;
+  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes, PwGenUnit,
+  KeePassLib.Keys, KeePassLib.Crypto;
 
 const
   StdKeys: array[0..4] of string = ('Title', 'UserName', 'Password', 'URL', 'Notes');
@@ -64,6 +67,26 @@ end;
 procedure TClickProxy.Click(Sender: TObject);
 begin
   FProc();
+end;
+
+type
+  TMouseProxy = class(TComponent)
+  private
+    FProc: TProc<Integer, Integer>;
+  public
+    constructor Create(AOwner: TComponent; AProc: TProc<Integer, Integer>); reintroduce;
+    procedure Move(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+  end;
+
+constructor TMouseProxy.Create(AOwner: TComponent; AProc: TProc<Integer, Integer>);
+begin
+  inherited Create(AOwner);
+  FProc := AProc;
+end;
+
+procedure TMouseProxy.Move(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+begin
+  FProc(X, Y);
 end;
 
 procedure WipeString(var S: string);
@@ -650,6 +673,241 @@ begin
   end;
 end;
 
+function CollectEntropyDialog(AOwner: TComponent; out Entropy: TBytes): Boolean;
+var
+  F: TForm;
+  Pnl: TPanel;
+  EdText: TEdit;
+  Lbl: TLabel;
+  Samples: TBytes;
+  Count: Integer;
+  Last: TPoint;
+  Counter: Int64;
+  Buf: TBytes;
+begin
+  Entropy := nil;
+  Count := 0;
+  Last := Point(-1, -1);
+  SetLength(Samples, 0);
+  F := NewDlg(AOwner, 'Create key file', 420, 215);
+  try
+    AddLabel(F, 'Optional: move the mouse randomly over the area below and/or type random text. ' +
+      'This is mixed with the system random numbers.', 8, 4).SetBounds(8, 8, 404, 30);
+    Pnl := TPanel.Create(F);
+    Pnl.Parent := F;
+    Pnl.SetBounds(8, 44, 404, 90);
+    Pnl.Caption := 'Move the mouse here';
+    Pnl.BevelKind := bkFlat;
+    Pnl.BevelOuter := bvNone;
+    Pnl.OnMouseMove := TMouseProxy.Create(F,
+      procedure(X, Y: Integer)
+      begin
+        if (X = Last.X) and (Y = Last.Y) then Exit;
+        Last := Point(X, Y);
+        QueryPerformanceCounter(Counter);
+        SetLength(Buf, SizeOf(Integer) * 2 + SizeOf(Int64));
+        Move(X, Buf[0], SizeOf(Integer));
+        Move(Y, Buf[4], SizeOf(Integer));
+        Move(Counter, Buf[8], SizeOf(Int64));
+        Samples := ConcatBytes(Samples, Buf);
+        Inc(Count);
+        Pnl.Caption := Format('%d movements collected', [Count]);
+      end).Move;
+    AddLabel(F, 'Random text', 8, 144);
+    EdText := AddEdit(F, 100, 144, 312);
+    Lbl := AddLabel(F, 'Mouse and text input are optional.', 8, 176);
+    Lbl.Width := 250;
+    AddOkCancel(F, nil);
+    Result := F.ShowModal = mrOk;
+    if Result then
+    begin
+      Buf := ConcatBytes(Samples, TEncoding.UTF8.GetBytes(EdText.Text));
+      if Length(Buf) > 0 then
+        Entropy := SHA512(Buf);
+    end;
+    WipeBytes(Samples);
+    WipeBytes(Buf);
+    EdText.Text := '';
+  finally
+    F.Free;
+  end;
+end;
+
+function CreateKeyFileDialog(AOwner: TComponent; out FileName: string): Boolean;
+var
+  Entropy: TBytes;
+  Dlg: TSaveDialog;
+begin
+  Result := False;
+  FileName := '';
+  if not CollectEntropyDialog(AOwner, Entropy) then Exit;
+  try
+    Dlg := TSaveDialog.Create(AOwner);
+    try
+      Dlg.Title := 'Save new key file';
+      Dlg.Filter := 'Key files (*.keyx)|*.keyx|All files (*.*)|*.*';
+      Dlg.DefaultExt := 'keyx';
+      Dlg.Options := Dlg.Options + [ofPathMustExist];
+      while Dlg.Execute do
+      begin
+        if TFile.Exists(Dlg.FileName) then
+        begin
+          MessageDlg('The file already exists. Existing files are never overwritten; ' +
+            'choose a different name.', mtWarning, [mbOk], 0);
+          Continue;
+        end;
+        try
+          CreateKeyFile(Dlg.FileName, Entropy);
+          FileName := Dlg.FileName;
+          Result := True;
+        except
+          on E: Exception do
+            MessageDlg('Cannot create key file: ' + E.Message, mtError, [mbOk], 0);
+        end;
+        Break;
+      end;
+    finally
+      Dlg.Free;
+    end;
+  finally
+    WipeBytes(Entropy);
+  end;
+  if Result then
+    MessageDlg('The key file was created. Store it safely and make a backup: ' +
+      'without it the database cannot be opened.', mtInformation, [mbOk], 0);
+end;
+
+// Key file edit with Browse and Create buttons, left column at X=100.
+function AddKeyFileRow(F: TForm; Y: Integer): TEdit;
+var
+  Ed: TEdit;
+begin
+  AddLabel(F, 'Key file', 8, Y);
+  Ed := AddEdit(F, 100, Y, 160);
+  AddButton(F, 'Browse...', 266, Y - 1, 68,
+    procedure
+    var
+      Dlg: TOpenDialog;
+    begin
+      Dlg := TOpenDialog.Create(F);
+      try
+        Dlg.Filter := 'Key files (*.key;*.keyx)|*.key;*.keyx|All files (*.*)|*.*';
+        if Dlg.Execute then
+          Ed.Text := Dlg.FileName;
+      finally
+        Dlg.Free;
+      end;
+    end);
+  AddButton(F, 'Create...', 338, Y - 1, 72,
+    procedure
+    var
+      Fn: string;
+    begin
+      if CreateKeyFileDialog(F, Fn) then
+        Ed.Text := Fn;
+    end);
+  Result := Ed;
+end;
+
+function ChangeMasterKeyDialog(AOwner: TComponent; out Password, KeyFile: string): Boolean;
+var
+  F: TForm;
+  EdPw, EdPw2, EdKey: TEdit;
+  ChkShow: TCheckBox;
+  LblQ: TLabel;
+  RPw, RKey: string;
+begin
+  Password := '';
+  KeyFile := '';
+  RPw := '';
+  RKey := '';
+  F := NewDlg(AOwner, 'Change master key', 420, 235);
+  try
+    AddLabel(F, 'New password', 8, 10);
+    EdPw := AddEdit(F, 100, 10, 310);
+    EdPw.PasswordChar := '*';
+    AddLabel(F, 'Repeat', 8, 42);
+    EdPw2 := AddEdit(F, 100, 42, 310);
+    EdPw2.PasswordChar := '*';
+    ChkShow := TCheckBox.Create(F);
+    ChkShow.Parent := F;
+    ChkShow.SetBounds(100, 72, 140, 20);
+    ChkShow.Caption := 'Show password';
+    ChkShow.OnClick := TClickProxy.Create(F,
+      procedure
+      begin
+        if ChkShow.Checked then
+        begin
+          EdPw.PasswordChar := #0;
+          EdPw2.PasswordChar := #0;
+        end
+        else
+        begin
+          EdPw.PasswordChar := '*';
+          EdPw2.PasswordChar := '*';
+        end;
+      end).Click;
+    LblQ := AddLabel(F, 'Quality: -', 250, 72);
+    LblQ.Width := 160;
+    EdPw.OnChange := TClickProxy.Create(F,
+      procedure
+      begin
+        LblQ.Caption := Format('Quality: %.0f bits', [PasswordQualityBits(EdPw.Text)]);
+      end).Click;
+    EdKey := AddKeyFileRow(F, 106);
+    AddLabel(F, 'At least a password or a key file is required. The database is ' +
+      'saved with the new key on the next Save.', 8, 140).SetBounds(8, 143, 404, 40);
+    AddOkCancel(F,
+      procedure
+      begin
+        if EdPw.Text <> EdPw2.Text then
+        begin
+          MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') then
+        begin
+          MessageDlg('Enter a password and/or choose a key file.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        if Trim(EdKey.Text) <> '' then
+        begin
+          if not TFile.Exists(Trim(EdKey.Text)) then
+          begin
+            MessageDlg('The key file does not exist.', mtWarning, [mbOk], 0);
+            Exit;
+          end;
+          try
+            LoadKeyFile(Trim(EdKey.Text));
+          except
+            on E: Exception do
+            begin
+              MessageDlg('Key file error: ' + E.Message, mtWarning, [mbOk], 0);
+              Exit;
+            end;
+          end;
+        end;
+        if (EdPw.Text <> '') and (PasswordQualityBits(EdPw.Text) < 40) and
+           (MessageDlg('The password is weak. Use it anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then
+          Exit;
+        RPw := EdPw.Text;
+        RKey := Trim(EdKey.Text);
+        F.ModalResult := mrOk;
+      end);
+    Result := F.ShowModal = mrOk;
+    if Result then
+    begin
+      Password := RPw;
+      KeyFile := RKey;
+    end;
+    EdPw.Text := '';
+    EdPw2.Text := '';
+    WipeString(RPw);
+  finally
+    F.Free;
+  end;
+end;
+
 function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
 var
   F: TForm;
@@ -672,23 +930,8 @@ begin
     AddLabel(F, 'Repeat', 8, 74);
     EdPw2 := AddEdit(F, 100, 74, 310);
     EdPw2.PasswordChar := '*';
-    AddLabel(F, 'Key file', 8, 106);
-    EdKey := AddEdit(F, 100, 106, 230);
-    AddButton(F, 'Browse...', 336, 105, 74,
-      procedure
-      var
-        Dlg: TOpenDialog;
-      begin
-        Dlg := TOpenDialog.Create(F);
-        try
-          Dlg.Filter := 'Key files (*.key;*.keyx)|*.key;*.keyx|All files (*.*)|*.*';
-          if Dlg.Execute then
-            EdKey.Text := Dlg.FileName;
-        finally
-          Dlg.Free;
-        end;
-      end);
-    AddLabel(F, 'Defaults: AES-256, Argon2d, GZip (KDBX 4.1). An existing key file is optional.', 8, 140).Width := 400;
+    EdKey := AddKeyFileRow(F, 106);
+    AddLabel(F, 'Defaults: AES-256, Argon2d, GZip (KDBX 4.1). A key file is optional; create one with "Create...".', 8, 140).SetBounds(8, 143, 404, 30);
     AddOkCancel(F,
       procedure
       begin

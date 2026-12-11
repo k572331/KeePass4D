@@ -48,7 +48,7 @@ type
     FDirty, FUpgradeWarned: Boolean;
     FMenu: TMainMenu;
     FPopup: TPopupMenu;
-    FMiSave, FMiSaveAs, FMiClose: TMenuItem;
+    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
@@ -99,6 +99,7 @@ type
     procedure OpenClick(Sender: TObject);
     procedure SaveClick(Sender: TObject);
     procedure SaveAsClick(Sender: TObject);
+    procedure ChangeKeyClick(Sender: TObject);
     procedure CloseClick(Sender: TObject);
     procedure ExitClick(Sender: TObject);
     procedure AddGroupClick(Sender: TObject);
@@ -566,6 +567,7 @@ begin
   AddMenuItem(M, '&Open...', OpenClick, ShortCut(Ord('O'), [ssCtrl]));
   FMiSave := AddMenuItem(M, '&Save', SaveClick, ShortCut(Ord('S'), [ssCtrl]));
   FMiSaveAs := AddMenuItem(M, 'Save &as...', SaveAsClick, ShortCut(Ord('S'), [ssCtrl, ssShift]));
+  FMiChangeKey := AddMenuItem(M, 'Change &master key...', ChangeKeyClick, ShortCut(Ord('M'), [ssCtrl, ssShift]));
   FMiClose := AddMenuItem(M, '&Close database', CloseClick);
   AddMenuItem(M, '-', nil);
   AddMenuItem(M, 'E&xit', ExitClick);
@@ -605,6 +607,7 @@ begin
   HasEntry := Open and (CurrentEntry <> nil);
   FMiSave.Enabled := Open;
   FMiSaveAs.Enabled := Open;
+  FMiChangeKey.Enabled := Open;
   FMiClose.Enabled := Open;
   FMiFind.Enabled := Open;
   FMiClearSearch.Enabled := Open and FSearchActive;
@@ -758,6 +761,26 @@ end;
 procedure TMainForm.SaveClick(Sender: TObject);
 begin
   DoSave;
+end;
+
+procedure TMainForm.ChangeKeyClick(Sender: TObject);
+var
+  Pw, Kf: string;
+begin
+  if not FKdbx.IsOpen then Exit;
+  Pw := '';
+  if not ChangeMasterKeyDialog(Self, Pw, Kf) then
+  begin
+    WipeString(Pw);
+    Exit;
+  end;
+  WipeString(FPassword);
+  FPassword := Pw;
+  FKeyFile := Kf;
+  FKdbx.MasterKeyChangedNow;
+  MarkDirty;
+  MessageDlg('The master key was changed. Save the database to apply it to the file.',
+    mtInformation, [mbOk], 0);
 end;
 
 procedure TMainForm.SaveAsClick(Sender: TObject);
