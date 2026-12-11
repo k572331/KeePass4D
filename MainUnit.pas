@@ -47,7 +47,9 @@ type
     FPassword, FKeyFile: string;
     FDirty, FUpgradeWarned: Boolean;
     FMenu: TMainMenu;
-    FPopup: TPopupMenu;
+    FEntryPopup, FTreePopup: TPopupMenu;
+    FPmEntry: array of TMenuItem;
+    FPmGroup: array of TMenuItem;
     FMiSave, FMiSaveAs, FMiClose, FMiChangeKey: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
@@ -110,6 +112,14 @@ type
     procedure EditEntryClick(Sender: TObject);
     procedure DeleteEntryClick(Sender: TObject);
     procedure MoveEntryClick(Sender: TObject);
+    procedure DuplicateEntryClick(Sender: TObject);
+    procedure OpenUrlClick(Sender: TObject);
+    procedure BuildPopups;
+    function AddPopupItem(Popup: TPopupMenu; const Caption: string; Handler: TNotifyEvent): TMenuItem;
+    procedure TreeMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure EntriesMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure EntryPopupOpen(Sender: TObject);
+    procedure TreePopupOpen(Sender: TObject);
     procedure AttAddClick(Sender: TObject);
     procedure AttRemoveClick(Sender: TObject);
     procedure AttSaveClick(Sender: TObject);
@@ -125,7 +135,7 @@ implementation
 {$R *.dfm}
 
 uses
-  KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit;
+  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit;
 
 const
   ClipboardClearSeconds = 15;
@@ -933,6 +943,133 @@ begin
   MarkDirty;
 end;
 
+procedure TMainForm.DuplicateEntryClick(Sender: TObject);
+var
+  E, N: TPwEntry;
+begin
+  E := CurrentEntry;
+  if (E = nil) or not (E.Parent is TPwGroup) then Exit;
+  N := TPwGroup(E.Parent).AddNewEntry;
+  N.AssignContent(E);
+  N.Touch(True);
+  ShowGroup(N);
+  MarkDirty;
+end;
+
+procedure TMainForm.OpenUrlClick(Sender: TObject);
+var
+  E: TPwEntry;
+  Url: string;
+begin
+  E := CurrentEntry;
+  if E = nil then Exit;
+  Url := Trim(E.URL);
+  if Url = '' then Exit;
+  if not Url.Contains('://') then Url := 'https://' + Url;
+  if not (StartsText('http://', Url) or StartsText('https://', Url) or StartsText('ftp://', Url)) then
+  begin
+    MessageDlg('Only http, https and ftp URLs can be opened.', mtInformation, [mbOk], 0);
+    Exit;
+  end;
+  ShellExecute(Handle, 'open', PChar(Url), nil, nil, SW_SHOWNORMAL);
+end;
+
+function TMainForm.AddPopupItem(Popup: TPopupMenu; const Caption: string;
+  Handler: TNotifyEvent): TMenuItem;
+begin
+  Result := TMenuItem.Create(Self);
+  Result.Caption := Caption;
+  Result.OnClick := Handler;
+  Popup.Items.Add(Result);
+end;
+
+procedure TMainForm.BuildPopups;
+begin
+  FEntryPopup := TPopupMenu.Create(Self);
+  FEntryPopup.OnPopup := EntryPopupOpen;
+  SetLength(FPmEntry, 9);
+  FPmEntry[0] := AddPopupItem(FEntryPopup, '&Edit entry...', EditEntryClick);
+  FPmEntry[1] := AddPopupItem(FEntryPopup, 'D&uplicate entry', DuplicateEntryClick);
+  FPmEntry[2] := AddPopupItem(FEntryPopup, '&Delete entry', DeleteEntryClick);
+  FPmEntry[3] := AddPopupItem(FEntryPopup, '&Move entry...', MoveEntryClick);
+  AddPopupItem(FEntryPopup, '-', nil);
+  FPmEntry[4] := AddPopupItem(FEntryPopup, 'Copy &user name', CopyUserClick);
+  FPmEntry[5] := AddPopupItem(FEntryPopup, 'Copy &password', CopyPasswordClick);
+  FPmEntry[6] := AddPopupItem(FEntryPopup, 'Open U&RL', OpenUrlClick);
+  AddPopupItem(FEntryPopup, '-', nil);
+  FPmEntry[7] := AddPopupItem(FEntryPopup, '&Add entry...', AddEntryClick);
+  FEntries.PopupMenu := FEntryPopup;
+  FEntries.OnMouseDown := EntriesMouseDown;
+
+  FTreePopup := TPopupMenu.Create(Self);
+  FTreePopup.OnPopup := TreePopupOpen;
+  SetLength(FPmGroup, 5);
+  FPmGroup[0] := AddPopupItem(FTreePopup, 'Add &group...', AddGroupClick);
+  FPmGroup[1] := AddPopupItem(FTreePopup, '&Edit group...', EditGroupClick);
+  FPmGroup[2] := AddPopupItem(FTreePopup, '&Delete group', DeleteGroupClick);
+  FPmGroup[3] := AddPopupItem(FTreePopup, '&Move group...', MoveGroupClick);
+  AddPopupItem(FTreePopup, '-', nil);
+  FPmGroup[4] := AddPopupItem(FTreePopup, 'Add &entry...', AddEntryClick);
+  FTree.PopupMenu := FTreePopup;
+  FTree.OnMouseDown := TreeMouseDown;
+end;
+
+procedure TMainForm.TreeMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+  X, Y: Integer);
+var
+  Node: TTreeNode;
+begin
+  if Button <> mbRight then Exit;
+  Node := FTree.GetNodeAt(X, Y);
+  if Node <> nil then FTree.Selected := Node;
+end;
+
+procedure TMainForm.EntriesMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+  X, Y: Integer);
+var
+  Item: TListItem;
+begin
+  if Button <> mbRight then Exit;
+  Item := FEntries.GetItemAt(X, Y);
+  if Item <> nil then
+  begin
+    Item.Selected := True;
+    Item.Focused := True;
+  end
+  else
+    FEntries.Selected := nil;
+end;
+
+procedure TMainForm.EntryPopupOpen(Sender: TObject);
+var
+  Open, HasEntry: Boolean;
+begin
+  Open := FKdbx.IsOpen;
+  HasEntry := Open and (CurrentEntry <> nil);
+  FPmEntry[0].Enabled := HasEntry;
+  FPmEntry[1].Enabled := HasEntry and (CurrentEntry.Parent is TPwGroup);
+  FPmEntry[2].Enabled := HasEntry;
+  FPmEntry[3].Enabled := HasEntry;
+  FPmEntry[4].Enabled := HasEntry;
+  FPmEntry[5].Enabled := HasEntry;
+  FPmEntry[6].Enabled := HasEntry and (Trim(CurrentEntry.URL) <> '');
+  FPmEntry[7].Enabled := Open and (CurrentGroup <> nil);
+end;
+
+procedure TMainForm.TreePopupOpen(Sender: TObject);
+var
+  Open, HasGroup, NotRoot: Boolean;
+begin
+  Open := FKdbx.IsOpen;
+  HasGroup := Open and (CurrentGroup <> nil);
+  NotRoot := HasGroup and (CurrentGroup.Parent <> nil);
+  FPmGroup[0].Enabled := Open;
+  FPmGroup[1].Enabled := HasGroup;
+  FPmGroup[2].Enabled := NotRoot;
+  FPmGroup[3].Enabled := NotRoot;
+  FPmGroup[4].Enabled := HasGroup;
+end;
+
 procedure TMainForm.AttSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
 begin
   UpdateUi;
@@ -1039,6 +1176,7 @@ begin
   FSkipBin := True;
   BuildUi;
   BuildMenu;
+  BuildPopups;
   OnCloseQuery := FormCloseQuery;
   FAttachments.OnSelectItem := AttSelect;
   ShowEntry(nil);
