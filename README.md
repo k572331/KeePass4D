@@ -1,4 +1,4 @@
-﻿# KeePass4D
+# KeePass4D
 
 KeePass4D is a Delphi port of the [KeePass](https://keepass.info/) password manager
 (reference: KeePass 2.62), focused on the KDBX database format. It is an early-stage
@@ -14,13 +14,15 @@ project: the library can read and decrypt KDBX files, the UI is minimal.
 - **Data model** (`KeePassLib.Model`): groups, entries, history, custom fields, binaries,
   protected strings, custom icons, custom data, deleted objects, auto-type settings
 - **XML:** Meta and Root parsing, including protected value decryption
+- **Master key:** password and/or key file (XML v1/v2 with hash check, 32-byte raw, 64-char hex, any file via SHA-256)
+- **UI:** open dialog (password + key file), group tree, entry list, details with masked password and copy-to-clipboard (auto-cleared), attachments and history lists
 
 ## Known limitations / open items
 
 - No writer (databases cannot be saved)
-- Password-only master key: no key file, no composite key (Windows user account)
+- No Windows user account key component
 - No ArcFour inner stream (legacy)
-- Minimal UI; no search, password generator, TOTP, auto-type, import/export or plugins
+- Read-only minimal UI (no editing, attachment export, search); no password generator, TOTP, auto-type, import/export or plugins
 
 See `TODO.md` and `ChangeLog.md`.
 

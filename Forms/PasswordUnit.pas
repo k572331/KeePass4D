@@ -30,12 +30,18 @@ type
     edPassword: TMaskEdit;
     btnOK: TButton;
     btnCancel: TButton;
+    lblKeyFile: TLabel;
+    edKeyFile: TEdit;
+    btnBrowse: TButton;
+    dlgKeyFile: TOpenDialog;
+    procedure btnBrowseClick(Sender: TObject);
   private
     function GetPassword: string;
     { Private declarations }
   public
     { Public declarations }
     property Password: string read GetPassword;
+    function KeyFile: string;
   end;
 
 var
@@ -46,6 +52,17 @@ implementation
 {$R *.dfm}
 
 { TPasswordForm }
+
+function TPasswordForm.KeyFile: string;
+begin
+  Result := Trim(edKeyFile.Text);
+end;
+
+procedure TPasswordForm.btnBrowseClick(Sender: TObject);
+begin
+  if dlgKeyFile.Execute then
+    edKeyFile.Text := dlgKeyFile.FileName;
+end;
 
 function TPasswordForm.GetPassword: string;
 begin

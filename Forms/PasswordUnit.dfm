@@ -2,8 +2,8 @@ object PasswordForm: TPasswordForm
   Left = 0
   Top = 0
   BorderStyle = bsDialog
-  Caption = 'Enter password'
-  ClientHeight = 221
+  Caption = 'Open database'
+  ClientHeight = 130
   ClientWidth = 385
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -31,9 +31,37 @@ object PasswordForm: TPasswordForm
     TabOrder = 0
     Text = ''
   end
+  object lblKeyFile: TLabel
+    Left = 8
+    Top = 54
+    Width = 40
+    Height = 13
+    Caption = 'Key file (optional):'
+  end
+  object edKeyFile: TEdit
+    Left = 8
+    Top = 69
+    Width = 288
+    Height = 21
+    TabOrder = 3
+  end
+  object btnBrowse: TButton
+    Left = 302
+    Top = 67
+    Width = 75
+    Height = 25
+    Caption = '&Browse...'
+    TabOrder = 4
+    OnClick = btnBrowseClick
+  end
+  object dlgKeyFile: TOpenDialog
+    Filter = 'Key files (*.key;*.keyx)|*.key;*.keyx|All files (*.*)|*.*'
+    Left = 336
+    Top = 8
+  end
   object btnOK: TButton
     Left = 216
-    Top = 188
+    Top = 95
     Width = 75
     Height = 25
     Caption = '&OK'
@@ -43,7 +71,7 @@ object PasswordForm: TPasswordForm
   end
   object btnCancel: TButton
     Left = 302
-    Top = 188
+    Top = 95
     Width = 75
     Height = 25
     Cancel = True
