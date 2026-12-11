@@ -122,6 +122,7 @@
         <DCCReference Include="KeePassLib\KeePassLib.Argon2.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Model.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Keys.pas"/>
+        <DCCReference Include="Forms\EditUnit.pas"/>
         <DCCReference Include="Forms\PasswordUnit.pas">
             <Form>PasswordForm</Form>
             <FormType>dfm</FormType>

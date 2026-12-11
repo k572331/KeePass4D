@@ -23,7 +23,7 @@ uses
   PasswordUnit, System.Actions, Vcl.ActnList, Vcl.ToolWin, Vcl.ActnMan,
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
-  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, KeePassLib.Model;
+  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
@@ -45,6 +45,13 @@ type
   private
     FKdbx: TKdbxFile;
     FFileName: string;
+    FPassword, FKeyFile: string;
+    FDirty, FUpgradeWarned: Boolean;
+    FMenu: TMainMenu;
+    FPopup: TPopupMenu;
+    FMiSave, FMiSaveAs, FMiClose: TMenuItem;
+    FMiGroup, FMiEntry: array of TMenuItem;
+    FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
     FEntries: TListView;
     FPages: TPageControl;
@@ -68,7 +75,37 @@ type
     procedure CopyToClipboard(const Text: string);
     procedure ClipTimerTick(Sender: TObject);
     function CurrentEntry: TPwEntry;
+    function CurrentGroup: TPwGroup;
     procedure CloseDatabase;
+    procedure BuildMenu;
+    function AddMenuItem(Parent: TMenuItem; const Caption: string; Handler: TNotifyEvent;
+      ShortCut: TShortCut = 0): TMenuItem;
+    procedure UpdateUi;
+    procedure MarkDirty;
+    procedure ShowGroup(Select: TPwEntry);
+    function ConfirmDiscard: Boolean;
+    function DoSave: Boolean;
+    function DoSaveAs: Boolean;
+    function SaveTo(const FileName: string): Boolean;
+    procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    procedure NewDatabaseClick(Sender: TObject);
+    procedure OpenClick(Sender: TObject);
+    procedure SaveClick(Sender: TObject);
+    procedure SaveAsClick(Sender: TObject);
+    procedure CloseClick(Sender: TObject);
+    procedure ExitClick(Sender: TObject);
+    procedure AddGroupClick(Sender: TObject);
+    procedure EditGroupClick(Sender: TObject);
+    procedure DeleteGroupClick(Sender: TObject);
+    procedure MoveGroupClick(Sender: TObject);
+    procedure AddEntryClick(Sender: TObject);
+    procedure EditEntryClick(Sender: TObject);
+    procedure DeleteEntryClick(Sender: TObject);
+    procedure MoveEntryClick(Sender: TObject);
+    procedure AttAddClick(Sender: TObject);
+    procedure AttRemoveClick(Sender: TObject);
+    procedure AttSaveClick(Sender: TObject);
+    procedure AttSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
   public
   end;
 
@@ -80,7 +117,7 @@ implementation
 {$R *.dfm}
 
 uses
-  KeePassLib.Keys, System.StrUtils;
+  KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit;
 
 const
   ClipboardClearSeconds = 15;
@@ -88,7 +125,7 @@ const
 
 function FormatTime(T: TDateTime): string;
 begin
-  if T = 0 then Result := '' else Result := DateTimeToStr(T);
+  if T = 0 then Result := '' else Result := DateTimeToStr(TTimeZone.Local.ToLocalTime(T));
 end;
 
 function FormatSize(N: Integer): string;
@@ -155,6 +192,8 @@ begin
   with FEntries.Columns.Add do begin Caption := 'Title'; Width := 160; end;
   with FEntries.Columns.Add do begin Caption := 'User name'; Width := 120; end;
   with FEntries.Columns.Add do begin Caption := 'URL'; Width := 180; end;
+  with FEntries.Columns.Add do begin Caption := 'Modified'; Width := 130; end;
+  FEntries.OnDblClick := EditEntryClick;
 
   Splitter := TSplitter.Create(Self);
   Splitter.Parent := Right;
@@ -199,11 +238,33 @@ begin
   Sheet := TTabSheet.Create(Self);
   Sheet.PageControl := FPages;
   Sheet.Caption := 'Attachments';
+  Bottom := TPanel.Create(Self);
+  Bottom.Parent := Sheet;
+  Bottom.Align := alBottom;
+  Bottom.Height := 34;
+  Bottom.BevelOuter := bvNone;
+  FBtnAttAdd := TButton.Create(Self);
+  FBtnAttAdd.Parent := Bottom;
+  FBtnAttAdd.SetBounds(4, 4, 90, 25);
+  FBtnAttAdd.Caption := 'Add...';
+  FBtnAttAdd.OnClick := AttAddClick;
+  FBtnAttRemove := TButton.Create(Self);
+  FBtnAttRemove.Parent := Bottom;
+  FBtnAttRemove.SetBounds(100, 4, 90, 25);
+  FBtnAttRemove.Caption := 'Remove';
+  FBtnAttRemove.OnClick := AttRemoveClick;
+  FBtnAttSave := TButton.Create(Self);
+  FBtnAttSave.Parent := Bottom;
+  FBtnAttSave.SetBounds(196, 4, 90, 25);
+  FBtnAttSave.Caption := 'Save as...';
+  FBtnAttSave.OnClick := AttSaveClick;
   FAttachments := TListView.Create(Self);
   FAttachments.Parent := Sheet;
   FAttachments.Align := alClient;
   FAttachments.ViewStyle := vsReport;
   FAttachments.ReadOnly := True;
+  FAttachments.RowSelect := True;
+  FAttachments.HideSelection := False;
   with FAttachments.Columns.Add do begin Caption := 'Name'; Width := 220; end;
   with FAttachments.Columns.Add do begin Caption := 'Size'; Width := 90; end;
   with FAttachments.Columns.Add do begin Caption := 'Protected'; Width := 70; end;
@@ -273,12 +334,14 @@ begin
       Item.Caption := E.Title;
       Item.SubItems.Add(E.UserName);
       Item.SubItems.Add(E.URL);
+      Item.SubItems.Add(FormatTime(E.Times.LastModificationTime));
       Item.Data := E;
     end;
   finally
     FEntries.Items.EndUpdate;
   end;
   StatusBar.Panels[0].Text := Format('%d entries', [FEntries.Items.Count]);
+  UpdateUi;
 end;
 
 function TMainForm.CurrentEntry: TPwEntry;
@@ -292,6 +355,7 @@ end;
 procedure TMainForm.EntrySelect(Sender: TObject; Item: TListItem; Selected: Boolean);
 begin
   if Selected then ShowEntry(TPwEntry(Item.Data)) else ShowEntry(nil);
+  UpdateUi;
 end;
 
 procedure TMainForm.ShowEntry(Entry: TPwEntry);
@@ -392,6 +456,420 @@ begin
   FEntries.Items.Clear;
   ShowEntry(nil);
   FKdbx.Close;
+  WipeString(FPassword);
+  FPassword := '';
+  FKeyFile := '';
+  FFileName := '';
+  FDirty := False;
+  UpdateUi;
+end;
+
+function TMainForm.CurrentGroup: TPwGroup;
+begin
+  if (FTree.Selected <> nil) and (FTree.Selected.Data <> nil) then
+    Result := TPwGroup(FTree.Selected.Data)
+  else
+    Result := nil;
+end;
+
+function TMainForm.AddMenuItem(Parent: TMenuItem; const Caption: string; Handler: TNotifyEvent;
+  ShortCut: TShortCut): TMenuItem;
+begin
+  Result := TMenuItem.Create(Self);
+  Result.Caption := Caption;
+  Result.OnClick := Handler;
+  Result.ShortCut := ShortCut;
+  Parent.Add(Result);
+end;
+
+procedure TMainForm.BuildMenu;
+var
+  M: TMenuItem;
+begin
+  ActionMainMenuBar.Visible := False;
+  FMenu := TMainMenu.Create(Self);
+  M := TMenuItem.Create(Self);
+  M.Caption := '&File';
+  FMenu.Items.Add(M);
+  AddMenuItem(M, '&New database...', NewDatabaseClick, ShortCut(Ord('N'), [ssCtrl]));
+  AddMenuItem(M, '&Open...', OpenClick, ShortCut(Ord('O'), [ssCtrl]));
+  FMiSave := AddMenuItem(M, '&Save', SaveClick, ShortCut(Ord('S'), [ssCtrl]));
+  FMiSaveAs := AddMenuItem(M, 'Save &as...', SaveAsClick, ShortCut(Ord('S'), [ssCtrl, ssShift]));
+  FMiClose := AddMenuItem(M, '&Close database', CloseClick);
+  AddMenuItem(M, '-', nil);
+  AddMenuItem(M, 'E&xit', ExitClick);
+
+  M := TMenuItem.Create(Self);
+  M.Caption := '&Edit';
+  FMenu.Items.Add(M);
+  SetLength(FMiGroup, 4);
+  SetLength(FMiEntry, 4);
+  FMiGroup[0] := AddMenuItem(M, 'Add &group...', AddGroupClick);
+  FMiGroup[1] := AddMenuItem(M, 'Edit g&roup...', EditGroupClick);
+  FMiGroup[2] := AddMenuItem(M, 'Delete gr&oup', DeleteGroupClick);
+  FMiGroup[3] := AddMenuItem(M, 'Move group...', MoveGroupClick);
+  AddMenuItem(M, '-', nil);
+  FMiEntry[0] := AddMenuItem(M, 'Add &entry...', AddEntryClick, ShortCut(VK_INSERT, []));
+  FMiEntry[1] := AddMenuItem(M, '&Edit entry...', EditEntryClick, ShortCut(VK_RETURN, []));
+  FMiEntry[2] := AddMenuItem(M, '&Delete entry', DeleteEntryClick, ShortCut(VK_DELETE, []));
+  FMiEntry[3] := AddMenuItem(M, '&Move entry...', MoveEntryClick);
+  Menu := FMenu;
+end;
+
+procedure TMainForm.UpdateUi;
+var
+  Open: Boolean;
+  M: TMenuItem;
+  HasEntry: Boolean;
+begin
+  Open := FKdbx.IsOpen;
+  HasEntry := Open and (CurrentEntry <> nil);
+  FMiSave.Enabled := Open;
+  FMiSaveAs.Enabled := Open;
+  FMiClose.Enabled := Open;
+  for M in FMiGroup do M.Enabled := Open;
+  for M in FMiEntry do M.Enabled := Open and (CurrentGroup <> nil);
+  FMiEntry[1].Enabled := HasEntry;
+  FMiEntry[2].Enabled := HasEntry;
+  FMiEntry[3].Enabled := HasEntry;
+  FBtnAttAdd.Enabled := HasEntry;
+  FBtnAttRemove.Enabled := HasEntry and (FAttachments.Selected <> nil);
+  FBtnAttSave.Enabled := HasEntry and (FAttachments.Selected <> nil);
+  if Open then
+    Caption := Format('%s%s - %s', [IfThen(FDirty, '*', ''), DefaultApplicationTitle,
+      IfThen(FFileName = '', '(new database)', TPath.GetFileNameWithoutExtension(FFileName))])
+  else
+    Caption := DefaultApplicationTitle;
+end;
+
+procedure TMainForm.MarkDirty;
+begin
+  FDirty := True;
+  UpdateUi;
+end;
+
+procedure TMainForm.ShowGroup(Select: TPwEntry);
+var
+  I: Integer;
+begin
+  TreeChange(FTree, FTree.Selected);
+  if Select <> nil then
+    for I := 0 to FEntries.Items.Count - 1 do
+      if FEntries.Items[I].Data = Select then
+      begin
+        FEntries.Items[I].Selected := True;
+        FEntries.Items[I].Focused := True;
+        Break;
+      end;
+  UpdateUi;
+end;
+
+function FindNode(Tree: TTreeView; G: TPwGroup): TTreeNode;
+var
+  I: Integer;
+begin
+  for I := 0 to Tree.Items.Count - 1 do
+    if Tree.Items[I].Data = G then Exit(Tree.Items[I]);
+  Result := nil;
+end;
+
+function TMainForm.ConfirmDiscard: Boolean;
+begin
+  Result := True;
+  if not (FKdbx.IsOpen and FDirty) then Exit;
+  case MessageDlg('Save changes to the database?', mtConfirmation, [mbYes, mbNo, mbCancel], 0) of
+    mrYes: Result := DoSave;
+    mrNo: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+function TMainForm.SaveTo(const FileName: string): Boolean;
+begin
+  Result := False;
+  Screen.Cursor := crHourGlass;
+  try
+    try
+      FKdbx.SaveToFile(FPassword, FileName, FKeyFile);
+    except
+      on E: Exception do
+      begin
+        MessageDlg('Cannot save database: ' + E.Message, mtError, [mbOk], 0);
+        Exit;
+      end;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  FFileName := FileName;
+  FDirty := False;
+  UpdateUi;
+  Result := True;
+end;
+
+function TMainForm.DoSave: Boolean;
+begin
+  if not FKdbx.IsOpen then Exit(True);
+  if FFileName = '' then Exit(DoSaveAs);
+  Result := SaveTo(FFileName);
+end;
+
+function TMainForm.DoSaveAs: Boolean;
+var
+  Dlg: TSaveDialog;
+begin
+  Result := False;
+  Dlg := TSaveDialog.Create(Self);
+  try
+    Dlg.Title := 'Save database as';
+    Dlg.Filter := 'KeePass databases (*.kdbx)|*.kdbx|All files (*.*)|*.*';
+    Dlg.DefaultExt := 'kdbx';
+    Dlg.Options := Dlg.Options + [ofOverwritePrompt];
+    if FFileName <> '' then Dlg.FileName := FFileName;
+    if Dlg.Execute then
+      Result := SaveTo(Dlg.FileName);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := ConfirmDiscard;
+  if CanClose then
+  begin
+    CloseDatabase;
+  end;
+end;
+
+procedure TMainForm.NewDatabaseClick(Sender: TObject);
+var
+  DbName, Pw, Kf: string;
+begin
+  if not ConfirmDiscard then Exit;
+  Pw := '';
+  if not NewDatabaseDialog(Self, DbName, Pw, Kf) then
+  begin
+    WipeString(Pw);
+    Exit;
+  end;
+  CloseDatabase;
+  FKdbx.NewDatabase(DbName);
+  FKdbx.MasterKeyChangedNow;
+  FPassword := Pw;
+  FKeyFile := Kf;
+  FFileName := '';
+  FDirty := True;
+  FillTree;
+  UpdateUi;
+end;
+
+procedure TMainForm.OpenClick(Sender: TObject);
+begin
+  FileOpen.Execute;
+end;
+
+procedure TMainForm.SaveClick(Sender: TObject);
+begin
+  DoSave;
+end;
+
+procedure TMainForm.SaveAsClick(Sender: TObject);
+begin
+  DoSaveAs;
+end;
+
+procedure TMainForm.CloseClick(Sender: TObject);
+begin
+  if ConfirmDiscard then CloseDatabase;
+end;
+
+procedure TMainForm.ExitClick(Sender: TObject);
+begin
+  Close;
+end;
+
+procedure TMainForm.AddGroupClick(Sender: TObject);
+var
+  Parent, G: TPwGroup;
+begin
+  Parent := CurrentGroup;
+  if Parent = nil then Parent := FKdbx.Database.RootGroup;
+  G := Parent.AddNewGroup('New group');
+  if not EditGroupDialog(Self, G, 'Add group') then
+  begin
+    Parent.Groups.Remove(G);
+    Exit;
+  end;
+  G.Touch(True);
+  FillTree;
+  FTree.Selected := FindNode(FTree, G);
+  MarkDirty;
+end;
+
+procedure TMainForm.EditGroupClick(Sender: TObject);
+var
+  G: TPwGroup;
+begin
+  G := CurrentGroup;
+  if G = nil then Exit;
+  if EditGroupDialog(Self, G, 'Edit group') then
+  begin
+    G.Touch(True);
+    FillTree;
+    FTree.Selected := FindNode(FTree, G);
+    MarkDirty;
+  end;
+end;
+
+procedure TMainForm.DeleteGroupClick(Sender: TObject);
+var
+  G, Parent: TPwGroup;
+begin
+  G := CurrentGroup;
+  if G = nil then Exit;
+  if G.Parent = nil then
+  begin
+    MessageDlg('The root group cannot be deleted.', mtInformation, [mbOk], 0);
+    Exit;
+  end;
+  if MessageDlg(Format('Delete group "%s" with all its entries?', [G.Name]),
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  Parent := TPwGroup(G.Parent);
+  FTree.Selected := FindNode(FTree, Parent);
+  FKdbx.DeleteGroup(G);
+  FillTree;
+  FTree.Selected := FindNode(FTree, Parent);
+  MarkDirty;
+end;
+
+procedure TMainForm.MoveGroupClick(Sender: TObject);
+var
+  G, Target: TPwGroup;
+begin
+  G := CurrentGroup;
+  if (G = nil) or (G.Parent = nil) then Exit;
+  Target := PickGroupDialog(Self, FKdbx.Database.RootGroup, G, 'Move group to');
+  if (Target = nil) or not Target.MoveGroupHere(G) then Exit;
+  FillTree;
+  FTree.Selected := FindNode(FTree, G);
+  MarkDirty;
+end;
+
+procedure TMainForm.AddEntryClick(Sender: TObject);
+var
+  G: TPwGroup;
+  E: TPwEntry;
+begin
+  G := CurrentGroup;
+  if G = nil then Exit;
+  E := G.AddNewEntry;
+  if not EditEntryDialog(Self, E, 'Add entry') then
+  begin
+    G.Entries.Remove(E);
+    Exit;
+  end;
+  E.Touch(True);
+  ShowGroup(E);
+  MarkDirty;
+end;
+
+procedure TMainForm.EditEntryClick(Sender: TObject);
+var
+  E, Work: TPwEntry;
+begin
+  E := CurrentEntry;
+  if E = nil then Exit;
+  Work := E.CloneDeep(False);
+  try
+    if EditEntryDialog(Self, Work, 'Edit entry') then
+      if FKdbx.ApplyEntryEdit(E, Work) then
+      begin
+        ShowGroup(E);
+        MarkDirty;
+      end;
+  finally
+    Work.Free;
+  end;
+end;
+
+procedure TMainForm.DeleteEntryClick(Sender: TObject);
+var
+  E: TPwEntry;
+begin
+  E := CurrentEntry;
+  if E = nil then Exit;
+  if MessageDlg(Format('Delete entry "%s"?', [E.Title]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  FKdbx.DeleteEntry(E);
+  ShowGroup(nil);
+  MarkDirty;
+end;
+
+procedure TMainForm.MoveEntryClick(Sender: TObject);
+var
+  E: TPwEntry;
+  Target: TPwGroup;
+begin
+  E := CurrentEntry;
+  if E = nil then Exit;
+  Target := PickGroupDialog(Self, FKdbx.Database.RootGroup, nil, 'Move entry to');
+  if (Target = nil) or not Target.MoveEntryHere(E) then Exit;
+  ShowGroup(nil);
+  MarkDirty;
+end;
+
+procedure TMainForm.AttSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+begin
+  UpdateUi;
+end;
+
+procedure TMainForm.AttAddClick(Sender: TObject);
+var
+  E, Work: TPwEntry;
+begin
+  E := CurrentEntry;
+  if E = nil then Exit;
+  Work := E.CloneDeep(False);
+  try
+    if AddAttachmentDialog(Self, Work) and FKdbx.ApplyEntryEdit(E, Work) then
+    begin
+      ShowGroup(E);
+      MarkDirty;
+    end;
+  finally
+    Work.Free;
+  end;
+end;
+
+procedure TMainForm.AttRemoveClick(Sender: TObject);
+var
+  E, Work: TPwEntry;
+  Key: string;
+begin
+  E := CurrentEntry;
+  if (E = nil) or (FAttachments.Selected = nil) then Exit;
+  Key := FAttachments.Selected.Caption;
+  if MessageDlg(Format('Remove attachment "%s"?', [Key]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  Work := E.CloneDeep(False);
+  try
+    Work.RemoveBinary(Key);
+    if FKdbx.ApplyEntryEdit(E, Work) then
+    begin
+      ShowGroup(E);
+      MarkDirty;
+    end;
+  finally
+    Work.Free;
+  end;
+end;
+
+procedure TMainForm.AttSaveClick(Sender: TObject);
+begin
+  if (CurrentEntry <> nil) and (FAttachments.Selected <> nil) then
+    SaveAttachmentDialog(Self, CurrentEntry, FAttachments.Selected.Caption);
 end;
 
 procedure TMainForm.FileOpenAccept(Sender: TObject);
@@ -401,6 +879,7 @@ var
   Dlg: TPasswordForm;
 begin
   Loaded := False;
+  if not ConfirmDiscard then Exit;
   Dlg := TPasswordForm.Create(Self);
   try
     repeat
@@ -418,8 +897,11 @@ begin
         end;
         Loaded := True;
         FFileName := FileOpen.Dialog.FileName;
-        Caption := Format('%s - %s', [DefaultApplicationTitle, TPath.GetFileNameWithoutExtension(FFileName)]);
+        FPassword := Dlg.Password;
+        FKeyFile := Dlg.KeyFile;
+        FDirty := False;
         FillTree;
+        UpdateUi;
       except
         on E: EKdbxPasswordError do
           MessageDlg('The password and/or key file is incorrect!', mtError, [mbOk], 0);
@@ -441,7 +923,11 @@ procedure TMainForm.FormCreate(Sender: TObject);
 begin
   FKdbx := TKdbxFile.Create;
   BuildUi;
+  BuildMenu;
+  OnCloseQuery := FormCloseQuery;
+  FAttachments.OnSelectItem := AttSelect;
   ShowEntry(nil);
+  UpdateUi;
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);

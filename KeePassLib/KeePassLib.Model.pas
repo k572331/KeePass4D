@@ -238,13 +238,16 @@ type
 
 function DecodeBase64(const S: string): TBytes;
 
+/// Current time as UTC (KDBX times are stored in UTC).
+function NowUtc: TDateTime;
+
 /// Times for a new object: all set to now, no expiry.
 function NewPwTimes: TPwTimes;
 
 implementation
 
 uses
-  System.NetEncoding, KeePassLib.Crypto;
+  System.NetEncoding, System.DateUtils, KeePassLib.Crypto;
 
 const
   StandardFieldKeys: array[0..4] of string = ('Title', 'UserName', 'Password', 'URL', 'Notes');
@@ -519,11 +522,16 @@ end;
 
 { TPwEntry helpers }
 
+function NowUtc: TDateTime;
+begin
+  Result := TTimeZone.Local.ToUniversalTime(Now);
+end;
+
 function NewPwTimes: TPwTimes;
 var
   N: TDateTime;
 begin
-  N := Now;
+  N := NowUtc;
   FillChar(Result, SizeOf(Result), 0);
   Result.CreationTime := N;
   Result.LastModificationTime := N;
@@ -636,7 +644,7 @@ end;
 
 procedure TPwEntry.Touch(Modified: Boolean);
 begin
-  Times.LastAccessTime := Now;
+  Times.LastAccessTime := NowUtc;
   if Modified then
     Times.LastModificationTime := Times.LastAccessTime;
   Inc(Times.UsageCount);
@@ -707,7 +715,7 @@ end;
 
 procedure TPwGroup.Touch(Modified: Boolean);
 begin
-  Times.LastAccessTime := Now;
+  Times.LastAccessTime := NowUtc;
   if Modified then
     Times.LastModificationTime := Times.LastAccessTime;
   Inc(Times.UsageCount);
@@ -738,7 +746,7 @@ begin
   Old.Entries.Extract(E);
   FEntries.Add(E);
   E.Parent := Self;
-  E.Times.LocationChanged := Now;
+  E.Times.LocationChanged := NowUtc;
 end;
 
 function TPwGroup.MoveGroupHere(G: TPwGroup): Boolean;
@@ -752,7 +760,7 @@ begin
   Old.Groups.Extract(G);
   FGroups.Add(G);
   G.Parent := Self;
-  G.Times.LocationChanged := Now;
+  G.Times.LocationChanged := NowUtc;
 end;
 
 { TPwGroup }
@@ -901,7 +909,7 @@ var
 begin
   P := TPwGroup(E.Parent);
   D.Uuid := E.Uuid;
-  D.DeletionTime := Now;
+  D.DeletionTime := NowUtc;
   FDeletedObjects.Add(D);
   if P <> nil then
     P.Entries.Remove(E)
@@ -917,7 +925,7 @@ procedure TPwDatabase.DeleteGroup(G: TPwGroup);
     E: TPwEntry;
     S: TPwGroup;
   begin
-    D.DeletionTime := Now;
+    D.DeletionTime := NowUtc;
     for E in X.Entries do
     begin
       D.Uuid := E.Uuid;

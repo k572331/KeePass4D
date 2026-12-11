@@ -11,7 +11,8 @@ uses
   KeePassLib.Argon2 in 'KeePassLib\KeePassLib.Argon2.pas',
   KeePassLib.Model in 'KeePassLib\KeePassLib.Model.pas',
   KeePassLib.Keys in 'KeePassLib\KeePassLib.Keys.pas',
-  PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm};
+  PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm},
+  EditUnit in 'Forms\EditUnit.pas';
 
 {$R *.res}
 

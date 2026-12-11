@@ -623,7 +623,7 @@ var
 begin
   FIsOpen := False;
 
-  NowDate := Now;
+  NowDate := NowUtc;
 
   if FOwnsStream then
     FreeAndNil(FStream);
@@ -695,7 +695,7 @@ var
 begin
   inherited;
 
-  CreationTime := Now;
+  CreationTime := NowUtc;
   FNameChanged := CreationTime;
   FDescription := TStringList.Create;
   FDescription.OnChange := OnDescriptionChanged;
@@ -1177,7 +1177,7 @@ end;
 
 procedure TKdbxFile.OnDescriptionChanged(Sender: TObject);
 begin
-  FDescriptionChanged := Now;
+  FDescriptionChanged := NowUtc;
 end;
 
 procedure TKdbxFile.ReadHeader;
@@ -1365,7 +1365,7 @@ begin
   if Value <> FDefaultUserName then
   begin
     FDefaultUserName := Value;
-    FDefaultUsernameChanged := Now;
+    FDefaultUsernameChanged := NowUtc;
   end;
 end;
 
@@ -1419,7 +1419,7 @@ begin
   if Value <> FName then
   begin
     FName := Value;
-    FNameChanged := Now;
+    FNameChanged := NowUtc;
   end;
 end;
 
@@ -2358,7 +2358,7 @@ begin
     Result.EnableAutoType := 'false';
     Result.EnableSearching := 'false';
     FRecycleBinUUID := TGUID.Create(Result.Uuid.ToBytes);
-    FRecycleBinChanged := Now;
+    FRecycleBinChanged := NowUtc;
   end;
 end;
 
@@ -2397,7 +2397,7 @@ begin
   if (G = Bin) or ((Bin <> nil) and Bin.IsDescendantOf(G)) then
   begin
     FRecycleBinUUID := TGUID.Empty;
-    FRecycleBinChanged := Now;
+    FRecycleBinChanged := NowUtc;
   end;
   FDatabase.DeleteGroup(G);
   Result := True;
@@ -2416,7 +2416,7 @@ end;
 
 procedure TKdbxFile.MasterKeyChangedNow;
 begin
-  FMasterKeyChanged := Now;
+  FMasterKeyChanged := NowUtc;
 end;
 
 function TKdbxFile.GetUseChaCha20: Boolean;

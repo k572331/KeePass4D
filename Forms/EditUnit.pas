@@ -1,0 +1,718 @@
+{   This file is part of KeePass4D.
+
+    KeePass4D is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    KeePass4D is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with KeePass4D.  If not, see <http://www.gnu.org/licenses/>. }
+
+/// Code-built edit dialogs (group, entry, custom fields, attachments, group
+/// picker, new database).
+unit EditUnit;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, Vcl.Controls, Vcl.Forms, Vcl.Dialogs,
+  KeePassLib.Model;
+
+/// Best-effort overwrite of a string's characters in memory.
+procedure WipeString(var S: string);
+
+/// Edits name, notes and icon of G in place.
+function EditGroupDialog(AOwner: TComponent; G: TPwGroup; const ACaption: string): Boolean;
+/// Edits E in place (pass a working copy, not the database entry).
+function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string): Boolean;
+/// Group tree; the group Exclude and its subtree are not offered. Nil on cancel.
+function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
+function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+function AddAttachmentDialog(AOwner: TComponent; E: TPwEntry): Boolean;
+procedure SaveAttachmentDialog(AOwner: TComponent; E: TPwEntry; const Key: string);
+
+implementation
+
+uses
+  Winapi.Windows, System.IOUtils, System.DateUtils, System.Generics.Collections,
+  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes;
+
+const
+  StdKeys: array[0..4] of string = ('Title', 'UserName', 'Password', 'URL', 'Notes');
+  MaxIcon = 68;
+
+type
+  TClickProxy = class(TComponent)
+  private
+    FProc: TProc;
+  public
+    constructor Create(AOwner: TComponent; AProc: TProc); reintroduce;
+    procedure Click(Sender: TObject);
+  end;
+
+constructor TClickProxy.Create(AOwner: TComponent; AProc: TProc);
+begin
+  inherited Create(AOwner);
+  FProc := AProc;
+end;
+
+procedure TClickProxy.Click(Sender: TObject);
+begin
+  FProc();
+end;
+
+procedure WipeString(var S: string);
+begin
+  if S <> '' then
+  begin
+    UniqueString(S);
+    FillChar(PChar(S)^, Length(S) * SizeOf(Char), 0);
+  end;
+  S := '';
+end;
+
+function IsStdKey(const K: string): Boolean;
+var
+  S: string;
+begin
+  for S in StdKeys do
+    if S = K then
+      Exit(True);
+  Result := False;
+end;
+
+function NewDlg(AOwner: TComponent; const ACaption: string; W, H: Integer): TForm;
+begin
+  Result := TForm.CreateNew(AOwner);
+  Result.BorderStyle := bsDialog;
+  Result.Position := poOwnerFormCenter;
+  Result.Caption := ACaption;
+  Result.ClientWidth := W;
+  Result.ClientHeight := H;
+end;
+
+function AddLabel(P: TWinControl; const ACaption: string; X, Y: Integer): TLabel;
+begin
+  Result := TLabel.Create(P);
+  Result.Parent := P;
+  Result.SetBounds(X, Y + 3, 80, 15);
+  Result.Caption := ACaption;
+end;
+
+function AddEdit(P: TWinControl; X, Y, W: Integer; const Text: string = ''): TEdit;
+begin
+  Result := TEdit.Create(P);
+  Result.Parent := P;
+  Result.SetBounds(X, Y, W, 23);
+  Result.Text := Text;
+end;
+
+function AddButton(P: TWinControl; const ACaption: string; X, Y, W: Integer;
+  AProc: TProc): TButton;
+begin
+  Result := TButton.Create(P);
+  Result.Parent := P;
+  Result.SetBounds(X, Y, W, 25);
+  Result.Caption := ACaption;
+  if Assigned(AProc) then
+    Result.OnClick := TClickProxy.Create(P, AProc).Click;
+end;
+
+procedure AddOkCancel(F: TForm; OkProc: TProc);
+var
+  B: TButton;
+begin
+  B := AddButton(F, 'OK', F.ClientWidth - 168, F.ClientHeight - 34, 76, OkProc);
+  B.Default := True;
+  B := AddButton(F, 'Cancel', F.ClientWidth - 84, F.ClientHeight - 34, 76, nil);
+  B.Cancel := True;
+  B.ModalResult := mrCancel;
+end;
+
+function AddSpin(P: TWinControl; X, Y: Integer; Value: Integer): TSpinEdit;
+begin
+  Result := TSpinEdit.Create(P);
+  Result.Parent := P;
+  Result.SetBounds(X, Y, 70, 24);
+  Result.MinValue := 0;
+  Result.MaxValue := MaxIcon;
+  Result.Value := Value;
+end;
+
+function EditGroupDialog(AOwner: TComponent; G: TPwGroup; const ACaption: string): Boolean;
+var
+  F: TForm;
+  EdName: TEdit;
+  Memo: TMemo;
+  Icon: TSpinEdit;
+begin
+  F := NewDlg(AOwner, ACaption, 420, 230);
+  try
+    AddLabel(F, 'Name', 8, 10);
+    EdName := AddEdit(F, 92, 10, 320, G.Name);
+    AddLabel(F, 'Notes', 8, 42);
+    Memo := TMemo.Create(F);
+    Memo.Parent := F;
+    Memo.SetBounds(92, 42, 320, 100);
+    Memo.ScrollBars := ssVertical;
+    Memo.Text := G.Notes;
+    AddLabel(F, 'Icon (0-68)', 8, 154);
+    Icon := AddSpin(F, 92, 152, G.IconID);
+    AddOkCancel(F,
+      procedure
+      begin
+        if Trim(EdName.Text) = '' then
+        begin
+          MessageDlg('The name must not be empty.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        G.Name := Trim(EdName.Text);
+        G.Notes := Memo.Text;
+        G.IconID := Icon.Value;
+        F.ModalResult := mrOk;
+      end);
+    Result := F.ShowModal = mrOk;
+  finally
+    F.Free;
+  end;
+end;
+
+function EditFieldDialog(AOwner: TComponent; const ACaption: string;
+  var AName, AValue: string; var AProtected: Boolean; Fields: TList<TPwStringItem>;
+  OldName: string): Boolean;
+var
+  F: TForm;
+  EdName: TEdit;
+  Memo: TMemo;
+  Chk: TCheckBox;
+  RName, RValue: string;
+  RProt: Boolean;
+begin
+  Result := False;
+  F := NewDlg(AOwner, ACaption, 420, 230);
+  try
+    AddLabel(F, 'Name', 8, 10);
+    EdName := AddEdit(F, 92, 10, 320, AName);
+    AddLabel(F, 'Value', 8, 42);
+    Memo := TMemo.Create(F);
+    Memo.Parent := F;
+    Memo.SetBounds(92, 42, 320, 110);
+    Memo.ScrollBars := ssVertical;
+    Memo.Text := AValue;
+    Chk := TCheckBox.Create(F);
+    Chk.Parent := F;
+    Chk.SetBounds(92, 160, 200, 17);
+    Chk.Caption := 'Protect in memory';
+    Chk.Checked := AProtected;
+    RName := '';
+    RValue := '';
+    RProt := False;
+    AddOkCancel(F,
+      procedure
+      var
+        I: Integer;
+        N: string;
+      begin
+        N := Trim(EdName.Text);
+        if N = '' then
+        begin
+          MessageDlg('The name must not be empty.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        if IsStdKey(N) then
+        begin
+          MessageDlg('This name is reserved for a standard field.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        for I := 0 to Fields.Count - 1 do
+          if (Fields[I].Key = N) and (N <> OldName) then
+          begin
+            MessageDlg('A field with this name already exists.', mtWarning, [mbOk], 0);
+            Exit;
+          end;
+        RName := N;
+        RValue := Memo.Text;
+        RProt := Chk.Checked;
+        F.ModalResult := mrOk;
+      end);
+    if F.ShowModal = mrOk then
+    begin
+      AName := RName;
+      AValue := RValue;
+      AProtected := RProt;
+      Result := True;
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
+function AddAttachmentDialog(AOwner: TComponent; E: TPwEntry): Boolean;
+var
+  Dlg: TOpenDialog;
+  Key: string;
+  Dummy: TProtectedBinary;
+begin
+  Result := False;
+  Dlg := TOpenDialog.Create(AOwner);
+  try
+    Dlg.Title := 'Attach file';
+    Dlg.Filter := 'All files (*.*)|*.*';
+    if not Dlg.Execute then
+      Exit;
+    Key := ExtractFileName(Dlg.FileName);
+    if E.FindBinary(Key, Dummy) and
+      (MessageDlg(Format('An attachment named "%s" exists. Replace it?', [Key]),
+        mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then
+      Exit;
+    E.SetBinary(Key, TProtectedBinary.Create(TFile.ReadAllBytes(Dlg.FileName), False));
+    Result := True;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure SaveAttachmentDialog(AOwner: TComponent; E: TPwEntry; const Key: string);
+var
+  Dlg: TSaveDialog;
+  Value: TProtectedBinary;
+begin
+  if not E.FindBinary(Key, Value) then
+    Exit;
+  Dlg := TSaveDialog.Create(AOwner);
+  try
+    Dlg.Title := 'Save attachment';
+    Dlg.FileName := Key;
+    Dlg.Options := Dlg.Options + [ofOverwritePrompt];
+    if Dlg.Execute then
+      TFile.WriteAllBytes(Dlg.FileName, Value.GetBytes);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+function FormatSize(N: Integer): string;
+begin
+  if N < 1024 then Result := Format('%d B', [N])
+  else Result := Format('%.1f KB', [N / 1024]);
+end;
+
+function CustomKeys(E: TPwEntry): TArray<string>;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to E.Strings.Count - 1 do
+    if not IsStdKey(E.Strings[I].Key) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := E.Strings[I].Key;
+    end;
+end;
+
+procedure FillFieldList(LvF: TListView; Fields: TList<TPwStringItem>);
+var
+  It: TPwStringItem;
+  Item: TListItem;
+begin
+  LvF.Items.BeginUpdate;
+  try
+    LvF.Items.Clear;
+    for It in Fields do
+    begin
+      Item := LvF.Items.Add;
+      Item.Caption := It.Key;
+      if It.Value.IsProtected then
+        Item.SubItems.Add('********')
+      else
+        Item.SubItems.Add(It.Value.AsString.Replace(#13, ' ').Replace(#10, ' '));
+      if It.Value.IsProtected then Item.SubItems.Add('yes') else Item.SubItems.Add('no');
+    end;
+  finally
+    LvF.Items.EndUpdate;
+  end;
+end;
+
+procedure FillAttList(LvA: TListView; E: TPwEntry);
+var
+  B: TPwBinaryItem;
+  Item: TListItem;
+begin
+  LvA.Items.Clear;
+  for B in E.Binaries do
+  begin
+    Item := LvA.Items.Add;
+    Item.Caption := B.Key;
+    Item.SubItems.Add(FormatSize(B.Value.Length));
+  end;
+end;
+
+function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string): Boolean;
+var
+  F: TForm;
+  PC: TPageControl;
+  Tab: TTabSheet;
+  EdTitle, EdUser, EdPass, EdPass2, EdUrl: TEdit;
+  Memo: TMemo;
+  ChkShow, ChkExp: TCheckBox;
+  DtD, DtT: TDateTimePicker;
+  Icon: TSpinEdit;
+  LvF, LvA: TListView;
+  Fields: TList<TPwStringItem>;
+  S: TPwStringItem;
+  DoRefreshFields, DoRefreshAtt: TProc;
+  Local: TDateTime;
+
+  procedure SetPwChar(Show: Boolean);
+  begin
+    if Show then
+    begin
+      EdPass.PasswordChar := #0;
+      EdPass2.PasswordChar := #0;
+    end
+    else
+    begin
+      EdPass.PasswordChar := '*';
+      EdPass2.PasswordChar := '*';
+    end;
+  end;
+
+  function AddListView(P: TWinControl; const C1, C2, C3: string; W3: Integer): TListView;
+  begin
+    Result := TListView.Create(P);
+    Result.Parent := P;
+    Result.SetBounds(8, 8, 396, 170);
+    Result.ViewStyle := vsReport;
+    Result.ReadOnly := True;
+    Result.RowSelect := True;
+    Result.HideSelection := False;
+    with Result.Columns.Add do begin Caption := C1; Width := 130; end;
+    with Result.Columns.Add do begin Caption := C2; Width := 200; end;
+    if C3 <> '' then
+      with Result.Columns.Add do begin Caption := C3; Width := W3; end;
+  end;
+
+begin
+  Fields := TList<TPwStringItem>.Create;
+  F := NewDlg(AOwner, ACaption, 430, 410);
+  try
+    for S in E.Strings do
+      if not IsStdKey(S.Key) then
+        Fields.Add(S);
+
+    PC := TPageControl.Create(F);
+    PC.Parent := F;
+    PC.SetBounds(6, 6, 418, 360);
+
+    Tab := TTabSheet.Create(PC);
+    Tab.PageControl := PC;
+    Tab.Caption := 'Entry';
+    AddLabel(Tab, 'Title', 8, 10);
+    EdTitle := AddEdit(Tab, 92, 10, 310, E.Title);
+    AddLabel(Tab, 'User name', 8, 40);
+    EdUser := AddEdit(Tab, 92, 40, 310, E.UserName);
+    AddLabel(Tab, 'Password', 8, 70);
+    EdPass := AddEdit(Tab, 92, 70, 230, E.Password);
+    AddLabel(Tab, 'Repeat', 8, 100);
+    EdPass2 := AddEdit(Tab, 92, 100, 230, E.Password);
+    ChkShow := TCheckBox.Create(Tab);
+    ChkShow.Parent := Tab;
+    ChkShow.SetBounds(330, 72, 70, 17);
+    ChkShow.Caption := 'Show';
+    ChkShow.OnClick := TClickProxy.Create(Tab,
+      procedure
+      var
+        C: Char;
+      begin
+        if ChkShow.Checked then C := #0 else C := '*';
+        EdPass.PasswordChar := C;
+        EdPass2.PasswordChar := C;
+      end).Click;
+    SetPwChar(False);
+    AddLabel(Tab, 'URL', 8, 130);
+    EdUrl := AddEdit(Tab, 92, 130, 310, E.URL);
+    AddLabel(Tab, 'Notes', 8, 160);
+    Memo := TMemo.Create(Tab);
+    Memo.Parent := Tab;
+    Memo.SetBounds(92, 160, 310, 80);
+    Memo.ScrollBars := ssVertical;
+    Memo.Text := E.Notes;
+    ChkExp := TCheckBox.Create(Tab);
+    ChkExp.Parent := Tab;
+    ChkExp.SetBounds(92, 252, 80, 17);
+    ChkExp.Caption := 'Expires';
+    ChkExp.Checked := E.Times.Expires;
+    if E.Times.Expires then
+      Local := TTimeZone.Local.ToLocalTime(E.Times.ExpiryTime)
+    else
+      Local := IncDay(Now, 30);
+    DtD := TDateTimePicker.Create(Tab);
+    DtD.Parent := Tab;
+    DtD.SetBounds(176, 248, 110, 24);
+    DtD.Kind := dtkDate;
+    DtD.DateTime := Local;
+    DtT := TDateTimePicker.Create(Tab);
+    DtT.Parent := Tab;
+    DtT.SetBounds(292, 248, 90, 24);
+    DtT.Kind := dtkTime;
+    DtT.DateTime := Local;
+    DtD.Enabled := ChkExp.Checked;
+    DtT.Enabled := ChkExp.Checked;
+    ChkExp.OnClick := TClickProxy.Create(Tab,
+      procedure
+      begin
+        DtD.Enabled := ChkExp.Checked;
+        DtT.Enabled := ChkExp.Checked;
+      end).Click;
+    AddLabel(Tab, 'Icon (0-68)', 8, 285);
+    Icon := AddSpin(Tab, 92, 283, E.IconID);
+
+    Tab := TTabSheet.Create(PC);
+    Tab.PageControl := PC;
+    Tab.Caption := 'Custom fields';
+    LvF := AddListView(Tab, 'Name', 'Value', 'Protected', 70);
+    AddButton(Tab, 'Add...', 8, 190, 80,
+      procedure
+      var
+        N, V: string;
+        P: Boolean;
+        It: TPwStringItem;
+      begin
+        N := '';
+        V := '';
+        P := False;
+        if EditFieldDialog(F, 'Add field', N, V, P, Fields, '') then
+        begin
+          It.Key := N;
+          It.Value := TProtectedString.FromString(V, P);
+          Fields.Add(It);
+          DoRefreshFields;
+        end;
+      end);
+    AddButton(Tab, 'Edit...', 94, 190, 80,
+      procedure
+      var
+        N, V: string;
+        P: Boolean;
+        It: TPwStringItem;
+        I: Integer;
+      begin
+        I := LvF.ItemIndex;
+        if I < 0 then Exit;
+        It := Fields[I];
+        N := It.Key;
+        V := It.Value.AsString;
+        P := It.Value.IsProtected;
+        if EditFieldDialog(F, 'Edit field', N, V, P, Fields, It.Key) then
+        begin
+          It.Key := N;
+          It.Value := TProtectedString.FromString(V, P);
+          Fields[I] := It;
+          DoRefreshFields;
+        end;
+      end);
+    AddButton(Tab, 'Remove', 180, 190, 80,
+      procedure
+      begin
+        if LvF.ItemIndex >= 0 then
+        begin
+          Fields.Delete(LvF.ItemIndex);
+          DoRefreshFields;
+        end;
+      end);
+
+    Tab := TTabSheet.Create(PC);
+    Tab.PageControl := PC;
+    Tab.Caption := 'Attachments';
+    LvA := AddListView(Tab, 'Name', 'Size', '', 0);
+    AddButton(Tab, 'Add...', 8, 190, 80,
+      procedure
+      begin
+        if AddAttachmentDialog(F, E) then
+          DoRefreshAtt;
+      end);
+    AddButton(Tab, 'Remove', 94, 190, 80,
+      procedure
+      begin
+        if LvA.ItemIndex >= 0 then
+        begin
+          E.RemoveBinary(LvA.Items[LvA.ItemIndex].Caption);
+          DoRefreshAtt;
+        end;
+      end);
+    AddButton(Tab, 'Save as...', 180, 190, 80,
+      procedure
+      begin
+        if LvA.ItemIndex >= 0 then
+          SaveAttachmentDialog(F, E, LvA.Items[LvA.ItemIndex].Caption);
+      end);
+
+    DoRefreshFields := procedure begin FillFieldList(LvF, Fields); end;
+    DoRefreshAtt := procedure begin FillAttList(LvA, E); end;
+    DoRefreshFields;
+    DoRefreshAtt;
+
+    AddOkCancel(F,
+      procedure
+      var
+        I: Integer;
+        Keys: TArray<string>;
+        K: string;
+      begin
+        if EdPass.Text <> EdPass2.Text then
+        begin
+          MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        E.Title := EdTitle.Text;
+        E.UserName := EdUser.Text;
+        E.Password := EdPass.Text;
+        E.URL := EdUrl.Text;
+        E.Notes := Memo.Text;
+        E.IconID := Icon.Value;
+        E.Times.Expires := ChkExp.Checked;
+        if ChkExp.Checked then
+          E.Times.ExpiryTime := TTimeZone.Local.ToUniversalTime(
+            DateOf(DtD.DateTime) + TimeOf(DtT.DateTime));
+        Keys := CustomKeys(E);
+        for I := 0 to High(Keys) do
+          E.RemoveString(Keys[I]);
+        for I := 0 to Fields.Count - 1 do
+          E.SetString(Fields[I].Key, Fields[I].Value);
+        F.ModalResult := mrOk;
+      end);
+    Result := F.ShowModal = mrOk;
+  finally
+    F.Free;
+    Fields.Free;
+  end;
+end;
+
+function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
+var
+  F: TForm;
+  Tree: TTreeView;
+  Picked: TPwGroup;
+
+  procedure AddNodes(Parent: TTreeNode; G: TPwGroup);
+  var
+    Node: TTreeNode;
+    Sub: TPwGroup;
+  begin
+    Node := Tree.Items.AddChildObject(Parent, G.Name, G);
+    for Sub in G.Groups do
+      if Sub <> Exclude then
+        AddNodes(Node, Sub);
+    Node.Expand(False);
+  end;
+
+begin
+  Picked := nil;
+  F := NewDlg(AOwner, ACaption, 340, 380);
+  try
+    Tree := TTreeView.Create(F);
+    Tree.Parent := F;
+    Tree.SetBounds(8, 8, 324, 328);
+    Tree.ReadOnly := True;
+    Tree.HideSelection := False;
+    AddNodes(nil, Root);
+    Tree.Selected := Tree.Items[0];
+    AddOkCancel(F,
+      procedure
+      begin
+        if Tree.Selected = nil then Exit;
+        Picked := TPwGroup(Tree.Selected.Data);
+        F.ModalResult := mrOk;
+      end);
+    if F.ShowModal = mrOk then
+      Result := Picked
+    else
+      Result := nil;
+  finally
+    F.Free;
+  end;
+end;
+
+function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+var
+  F: TForm;
+  EdName, EdPw, EdPw2, EdKey: TEdit;
+  RName, RPw, RKey: string;
+begin
+  DbName := '';
+  Password := '';
+  KeyFile := '';
+  RName := '';
+  RPw := '';
+  RKey := '';
+  F := NewDlg(AOwner, 'New database', 420, 210);
+  try
+    AddLabel(F, 'Name', 8, 10);
+    EdName := AddEdit(F, 100, 10, 310, 'Database');
+    AddLabel(F, 'Password', 8, 42);
+    EdPw := AddEdit(F, 100, 42, 310);
+    EdPw.PasswordChar := '*';
+    AddLabel(F, 'Repeat', 8, 74);
+    EdPw2 := AddEdit(F, 100, 74, 310);
+    EdPw2.PasswordChar := '*';
+    AddLabel(F, 'Key file', 8, 106);
+    EdKey := AddEdit(F, 100, 106, 230);
+    AddButton(F, 'Browse...', 336, 105, 74,
+      procedure
+      var
+        Dlg: TOpenDialog;
+      begin
+        Dlg := TOpenDialog.Create(F);
+        try
+          Dlg.Filter := 'Key files (*.key;*.keyx)|*.key;*.keyx|All files (*.*)|*.*';
+          if Dlg.Execute then
+            EdKey.Text := Dlg.FileName;
+        finally
+          Dlg.Free;
+        end;
+      end);
+    AddLabel(F, 'Defaults: AES-256, Argon2d, GZip (KDBX 4.1). An existing key file is optional.', 8, 140).Width := 400;
+    AddOkCancel(F,
+      procedure
+      begin
+        if EdPw.Text <> EdPw2.Text then
+        begin
+          MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') then
+        begin
+          MessageDlg('Enter a password and/or choose a key file.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        if (Trim(EdKey.Text) <> '') and not TFile.Exists(Trim(EdKey.Text)) then
+        begin
+          MessageDlg('The key file does not exist.', mtWarning, [mbOk], 0);
+          Exit;
+        end;
+        RName := Trim(EdName.Text);
+        RPw := EdPw.Text;
+        RKey := Trim(EdKey.Text);
+        F.ModalResult := mrOk;
+      end);
+    Result := F.ShowModal = mrOk;
+    if Result then
+    begin
+      DbName := RName;
+      Password := RPw;
+      KeyFile := RKey;
+    end;
+    EdPw.Text := '';
+    EdPw2.Text := '';
+    WipeString(RPw);
+  finally
+    F.Free;
+  end;
+end;
+
+end.
