@@ -16,6 +16,7 @@ project: the library can read and decrypt KDBX files, the UI is minimal.
 - **XML:** Meta and Root parsing, including protected value decryption
 - **Master key:** password and/or key file (XML v1/v2 with hash check, 32-byte raw, 64-char hex, any file via SHA-256)
 - **Editing UI:** File > New database (Argon2d + AES, password and/or existing key file), Save / Save as, dirty tracking with prompt on close/open/new; add/edit/delete/move groups and entries (title, user name, password with show/hide, URL, notes, custom fields, expiry, icon), attachments add/remove/save as; deleting moves to the recycle bin (permanent delete inside it); editing an entry creates a history entry and updates modification times like KeePass 2.62 (not interactively tested by the author of this change; model logic covered by `KdbxTest`)
+- **Master key:** File > Change master key... (Ctrl+Shift+M) sets a new password and/or key file (existing or generated); "Create..." generates a KeePass 2.x XML v2 key file (CSPRNG, optional mouse/text entropy, never overwrites existing files) and is also available when creating a database. The change takes effect in the file on the next Save (dialogs not interactively tested by the author of this change; logic covered by `KeyTest`)
 - **Search:** Ctrl+F (Edit > Find) searches title, user name, URL, notes, custom fields, tags and optionally passwords (case-insensitive; quoted phrases, `-term` excludes), in all groups or the current group, optionally skipping the recycle bin; Esc clears the results (not interactively tested by the author of this change; logic covered by `SearchTest`)
 - **Password generator:** Tools > Password generator (Ctrl+G, copies to clipboard) and a Generate button in the entry editor; length, upper/lower/digits/special/space/brackets/minus/underscore, look-alike exclusion, custom characters, at least one character per selected set, Windows CSPRNG without modulo bias, entropy estimate (dialog not interactively tested; logic covered by `PwGenTest`)
 - **UI:** open dialog (password + key file), group tree, entry list, details with masked password and copy-to-clipboard (auto-cleared), attachments and history lists
@@ -46,7 +47,9 @@ build.cmd CryptoTest
 build.cmd KdbxTest
 build.cmd PwGenTest
 build.cmd SearchTest
+build.cmd KeyTest
 out\CryptoTest.exe
+out\KeyTest.exe C:\Temp\kdbx
 out\PwGenTest.exe
 out\SearchTest.exe
 python gen_kdbx.py C:\Temp\kdbx     & rem needs: pip install pykeepass pycryptodomex
