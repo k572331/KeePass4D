@@ -277,6 +277,59 @@ begin
   end;
 end;
 
+// Regression: saving over an existing file used to fail with OS error 183.
+procedure SaveOverwriteTests(var Failed: Integer);
+var
+  K, K2: TKdbxFile;
+  Fn: string;
+  I: Integer;
+  Ok: Boolean;
+begin
+  Fn := TPath.Combine(TPath.GetTempPath, 'kdbx_overwrite.kdbx');
+  if TFile.Exists(Fn) then TFile.Delete(Fn);
+  K := TKdbxFile.Create;
+  K2 := TKdbxFile.Create;
+  try
+    K.NewDatabase('Overwrite');
+    K.SaveToFile('pw', Fn);
+    Ok := True;
+    try
+      for I := 1 to 3 do
+        K.SaveToFile('pw', Fn);
+    except
+      Ok := False;
+    end;
+    Check(Failed, Ok and not TFile.Exists(Fn + '.tmp'), 'repeated save over existing file, no tmp left');
+
+    K2.LoadFromFile('pw', Fn);
+    Ok := True;
+    try
+      K2.SaveToFile('pw', Fn);
+      K2.SaveToFile('pw', Fn);
+    except
+      Ok := False;
+    end;
+    Check(Failed, Ok, 'save right after load to same path');
+    K2.LoadFromFile('pw', Fn);
+    Check(Failed, K2.IsOpen, 'reload after overwrite');
+
+    K2.LoadFromFile('pw', Fn);
+    TFile.SetAttributes(Fn, [TFileAttribute.faReadOnly]);
+    Ok := False;
+    try
+      K2.SaveToFile('pw', Fn);
+    except
+      Ok := True;
+    end;
+    TFile.SetAttributes(Fn, [TFileAttribute.faNormal]);
+    Check(Failed, Ok and not TFile.Exists(Fn + '.tmp'), 'read-only target gives error, no tmp left');
+  finally
+    K2.Free;
+    K.Free;
+    if TFile.Exists(Fn) then TFile.Delete(Fn);
+  end;
+end;
+
 var
   Dir, Pw, FilePw, Key, F, Want, Got: string;
   K, K2: TKdbxFile;
@@ -403,6 +456,7 @@ begin
   end;
   try
     EditTests(Dir, Failed);
+    SaveOverwriteTests(Failed);
   except
     on E: Exception do
     begin

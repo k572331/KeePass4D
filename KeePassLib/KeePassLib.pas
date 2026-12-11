@@ -1098,10 +1098,24 @@ procedure TKdbxFile.LoadFromFile(const APassword, FileName: string;
   AOwnStream: Boolean; const AKeyFile: string);
 var
   FS: TFileStream;
+  MS: TMemoryStream;
 begin
   Close;
-  FS := TFileStream.Create(FileName, fmOpenRead);
-  LoadFromStream(APassword, FS, True, AKeyFile);
+  // Read fully and release the file handle so the file can be replaced on save.
+  MS := TMemoryStream.Create;
+  try
+    FS := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+    try
+      MS.CopyFrom(FS, 0);
+    finally
+      FS.Free;
+    end;
+    MS.Position := 0;
+  except
+    MS.Free;
+    raise;
+  end;
+  LoadFromStream(APassword, MS, True, AKeyFile);
 end;
 
 procedure TKdbxFile.LoadFromStream(const APassword: string; Stream: TStream;
@@ -2459,19 +2473,36 @@ procedure TKdbxFile.SaveToFile(const APassword, FileName, AKeyFile: string);
 var
   FS: TFileStream;
   Tmp: string;
+  Attr: Cardinal;
+  Try_, Err: Integer;
 begin
+  Attr := GetFileAttributes(PChar(FileName));
+  if (Attr <> INVALID_FILE_ATTRIBUTES) and ((Attr and FILE_ATTRIBUTE_READONLY) <> 0) then
+    raise EKdbxError.CreateFmt('The file "%s" is read-only.', [FileName]);
   Tmp := FileName + '.tmp';
   FS := TFileStream.Create(Tmp, fmCreate);
   try
     try
       SaveToStream(APassword, FS, AKeyFile);
+      FlushFileBuffers(FS.Handle);
     finally
       FS.Free;
     end;
-    if FileExists(FileName) then
-      DeleteFile(FileName);
-    if not RenameFile(Tmp, FileName) then
-      RaiseLastOSError;
+    Err := 0;
+    for Try_ := 1 to 10 do
+    begin
+      if MoveFileEx(PChar(Tmp), PChar(FileName),
+        MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
+      begin
+        Err := 0;
+        Break;
+      end;
+      Err := GetLastError;
+      Sleep(100);
+    end;
+    if Err <> 0 then
+      raise EOSError.CreateFmt('Cannot replace "%s" with the saved data: %s (code %d)',
+        [FileName, SysErrorMessage(Err), Err]);
   except
     DeleteFile(Tmp);
     raise;
