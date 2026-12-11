@@ -769,7 +769,12 @@ var
 begin
   if not FKdbx.IsOpen then Exit;
   Pw := '';
-  if not ChangeMasterKeyDialog(Self, Pw, Kf) then
+  if not ChangeMasterKeyDialog(Self, FKeyFile <> '',
+    function(CurPw, CurKf: string): Boolean
+    begin
+      Result := CredentialsMatch(CurPw, CurKf, FPassword, FKeyFile);
+      WipeString(CurPw);
+    end, Pw, Kf) then
   begin
     WipeString(Pw);
     Exit;

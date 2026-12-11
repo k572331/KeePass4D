@@ -121,6 +121,17 @@ begin
   Check(Raised, 'unsupported version rejected');
 
   Check(PasswordQualityBits('') = 0, 'quality of empty password is 0');
+
+  CreateKeyFile(TPath.Combine(Tmp, 'cm_other.keyx'), nil);
+  Check(CredentialsMatch('pw', FnA, 'pw', FnA), 'current credentials match (password + key file)');
+  Check(CredentialsMatch('pw', '', 'pw', ''), 'current credentials match (password only)');
+  Check(CredentialsMatch('', FnA, '', FnA), 'current credentials match (key file only)');
+  Check(not CredentialsMatch('wrong', FnA, 'pw', FnA), 'wrong current password rejected');
+  Check(not CredentialsMatch('pw', '', 'pw', FnA), 'missing current key file rejected');
+  Check(not CredentialsMatch('pw', TPath.Combine(Tmp, 'cm_other.keyx'), 'pw', FnA), 'wrong current key file rejected');
+  Check(not CredentialsMatch('pw', TPath.Combine(Tmp, 'nonexistent.keyx'), 'pw', FnA), 'unreadable key file rejected');
+  Check(not CredentialsMatch('', '', 'pw', ''), 'empty credentials rejected');
+  TFile.Delete(TPath.Combine(Tmp, 'cm_other.keyx'));
   Check(PasswordQualityBits('abcdefgh') < PasswordQualityBits('aB3$efgh'), 'quality grows with character classes');
 end;
 

@@ -36,6 +36,11 @@ function CreateKeyFileBytes(const AdditionalEntropy: TBytes): TBytes;
 /// Writes a new key file; raises EKeyFileError if the file already exists.
 procedure CreateKeyFile(const FileName: string; const AdditionalEntropy: TBytes);
 
+/// True if both credential sets (password and/or key file path) yield the same
+/// composite key (constant-time compare, no key derivation). Key file errors
+/// count as a mismatch.
+function CredentialsMatch(const Pw1, Kf1, Pw2, Kf2: string): Boolean;
+
 /// Rough password strength in bits (character pool size * length).
 function PasswordQualityBits(const Password: string): Double;
 
@@ -278,6 +283,27 @@ begin
   if Special then Inc(Pool, 33);
   if Other then Inc(Pool, 128);
   Result := Length(Password) * Log2(Pool);
+end;
+
+function CredentialsMatch(const Pw1, Kf1, Pw2, Kf2: string): Boolean;
+var
+  A, B, D1, D2: TBytes;
+begin
+  Result := False;
+  A := nil; B := nil; D1 := nil; D2 := nil;
+  try
+    try
+      if Kf1 <> '' then D1 := LoadKeyFile(Kf1);
+      if Kf2 <> '' then D2 := LoadKeyFile(Kf2);
+      A := BuildCompositeKey(Pw1, Pw1 <> '', D1, Kf1 <> '');
+      B := BuildCompositeKey(Pw2, Pw2 <> '', D2, Kf2 <> '');
+      Result := BytesEqual(A, B);
+    except
+      Result := False;
+    end;
+  finally
+    WipeBytes(A); WipeBytes(B); WipeBytes(D1); WipeBytes(D2);
+  end;
 end;
 
 function BuildCompositeKey(const Password: string; HasPassword: Boolean;

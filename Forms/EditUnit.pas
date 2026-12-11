@@ -34,7 +34,9 @@ function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string
 function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
 function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
 /// New password and/or key file for the open database; False on cancel.
-function ChangeMasterKeyDialog(AOwner: TComponent; out Password, KeyFile: string): Boolean;
+/// Requires the current credentials (verified through Verify) before a new key is accepted.
+function ChangeMasterKeyDialog(AOwner: TComponent; HasKeyFile: Boolean;
+  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string): Boolean;
 function AddAttachmentDialog(AOwner: TComponent; E: TPwEntry): Boolean;
 procedure SaveAttachmentDialog(AOwner: TComponent; E: TPwEntry; const Key: string);
 
@@ -778,11 +780,12 @@ begin
 end;
 
 // Key file edit with Browse and Create buttons, left column at X=100.
-function AddKeyFileRow(F: TForm; Y: Integer): TEdit;
+function AddKeyFileRow(F: TForm; Y: Integer; const ACaption: string = 'Key file';
+  AllowCreate: Boolean = True): TEdit;
 var
   Ed: TEdit;
 begin
-  AddLabel(F, 'Key file', 8, Y);
+  AddLabel(F, ACaption, 8, Y);
   Ed := AddEdit(F, 100, Y, 160);
   AddButton(F, 'Browse...', 266, Y - 1, 68,
     procedure
@@ -798,21 +801,23 @@ begin
         Dlg.Free;
       end;
     end);
-  AddButton(F, 'Create...', 338, Y - 1, 72,
-    procedure
-    var
-      Fn: string;
-    begin
-      if CreateKeyFileDialog(F, Fn) then
-        Ed.Text := Fn;
-    end);
+  if AllowCreate then
+    AddButton(F, 'Create...', 338, Y - 1, 72,
+      procedure
+      var
+        Fn: string;
+      begin
+        if CreateKeyFileDialog(F, Fn) then
+          Ed.Text := Fn;
+      end);
   Result := Ed;
 end;
 
-function ChangeMasterKeyDialog(AOwner: TComponent; out Password, KeyFile: string): Boolean;
+function ChangeMasterKeyDialog(AOwner: TComponent; HasKeyFile: Boolean;
+  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string): Boolean;
 var
   F: TForm;
-  EdPw, EdPw2, EdKey: TEdit;
+  EdCur, EdPw, EdPw2, EdKey, EdCurKey: TEdit;
   ChkShow: TCheckBox;
   LblQ: TLabel;
   RPw, RKey: string;
@@ -821,17 +826,32 @@ begin
   KeyFile := '';
   RPw := '';
   RKey := '';
-  F := NewDlg(AOwner, 'Change master key', 420, 235);
+  F := NewDlg(AOwner, 'Change master key', 420, 330);
   try
-    AddLabel(F, 'New password', 8, 10);
-    EdPw := AddEdit(F, 100, 10, 310);
+    AddLabel(F, 'Current password', 8, 10).Width := 92;
+    EdCur := AddEdit(F, 100, 10, 310);
+    EdCur.PasswordChar := '*';
+    EdCurKey := AddKeyFileRow(F, 42, 'Current key file', False);
+    if not HasKeyFile then
+    begin
+      EdCurKey.Enabled := False;
+      EdCurKey.TextHint := '(database has no key file)';
+    end;
+    with TBevel.Create(F) do
+    begin
+      Parent := F;
+      SetBounds(8, 76, 402, 2);
+      Shape := bsTopLine;
+    end;
+    AddLabel(F, 'New password', 8, 94);
+    EdPw := AddEdit(F, 100, 94, 310);
     EdPw.PasswordChar := '*';
-    AddLabel(F, 'Repeat', 8, 42);
-    EdPw2 := AddEdit(F, 100, 42, 310);
+    AddLabel(F, 'Repeat', 8, 126);
+    EdPw2 := AddEdit(F, 100, 126, 310);
     EdPw2.PasswordChar := '*';
     ChkShow := TCheckBox.Create(F);
     ChkShow.Parent := F;
-    ChkShow.SetBounds(100, 72, 140, 20);
+    ChkShow.SetBounds(100, 156, 140, 20);
     ChkShow.Caption := 'Show password';
     ChkShow.OnClick := TClickProxy.Create(F,
       procedure
@@ -847,19 +867,26 @@ begin
           EdPw2.PasswordChar := '*';
         end;
       end).Click;
-    LblQ := AddLabel(F, 'Quality: -', 250, 72);
+    LblQ := AddLabel(F, 'Quality: -', 250, 156);
     LblQ.Width := 160;
     EdPw.OnChange := TClickProxy.Create(F,
       procedure
       begin
         LblQ.Caption := Format('Quality: %.0f bits', [PasswordQualityBits(EdPw.Text)]);
       end).Click;
-    EdKey := AddKeyFileRow(F, 106);
+    EdKey := AddKeyFileRow(F, 190, 'New key file');
     AddLabel(F, 'At least a password or a key file is required. The database is ' +
-      'saved with the new key on the next Save.', 8, 140).SetBounds(8, 143, 404, 40);
+      'saved with the new key on the next Save.', 8, 224).SetBounds(8, 227, 404, 40);
     AddOkCancel(F,
       procedure
       begin
+        if not Verify(EdCur.Text, Trim(EdCurKey.Text)) then
+        begin
+          EdCur.Text := '';
+          MessageDlg('The current password and/or key file is incorrect. The master key was not changed.',
+            mtError, [mbOk], 0);
+          Exit;
+        end;
         if EdPw.Text <> EdPw2.Text then
         begin
           MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
@@ -902,6 +929,7 @@ begin
     end;
     EdPw.Text := '';
     EdPw2.Text := '';
+    EdCur.Text := '';
     WipeString(RPw);
   finally
     F.Free;
