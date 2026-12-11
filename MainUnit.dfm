@@ -14,26 +14,6 @@ object MainForm: TMainForm
   OnCreate = FormCreate
   OnDestroy = FormDestroy
   TextHeight = 12
-  object ActionMainMenuBar: TActionMainMenuBar
-    Left = 0
-    Top = 0
-    Width = 506
-    Height = 25
-    UseSystemFont = False
-    ActionManager = ActionManager
-    Caption = 'ActionMainMenuBar'
-    Color = clMenuBar
-    ColorMap.DisabledFontColor = 10461087
-    ColorMap.HighlightColor = clWhite
-    ColorMap.BtnSelectedFont = clBlack
-    ColorMap.UnusedColor = clWhite
-    Font.Charset = DEFAULT_CHARSET
-    Font.Color = clBlack
-    Font.Height = -13
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    Spacing = 0
-  end
   object StatusBar: TStatusBar
     Left = 0
     Top = 215
@@ -49,7 +29,7 @@ object MainForm: TMainForm
   end
   object MainActionToolBar: TActionToolBar
     Left = 0
-    Top = 25
+    Top = 0
     Width = 506
     Height = 26
     ActionManager = ActionManager
@@ -69,26 +49,6 @@ object MainForm: TMainForm
   end
   object ActionManager: TActionManager
     ActionBars = <
-      item
-        Items = <
-          item
-            Items = <
-              item
-                Action = FileOpen
-                ImageIndex = 0
-                ShortCut = 16463
-              end
-              item
-                Caption = '-'
-              end
-              item
-                Action = FileExit1
-                ImageIndex = 1
-              end>
-            Caption = '&File'
-          end>
-        ActionBar = ActionMainMenuBar
-      end
       item
         Items.CaptionOptions = coNone
         Items = <

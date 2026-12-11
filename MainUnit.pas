@@ -31,7 +31,6 @@ const
 type
   TMainForm = class(TForm)
     ActionManager: TActionManager;
-    ActionMainMenuBar: TActionMainMenuBar;
     MainImageList: TImageList;
     FileOpen: TFileOpen;
     StatusBar: TStatusBar;
@@ -559,7 +558,6 @@ procedure TMainForm.BuildMenu;
 var
   M: TMenuItem;
 begin
-  ActionMainMenuBar.Visible := False;
   FMenu := TMainMenu.Create(Self);
   M := TMenuItem.Create(Self);
   M.Caption := '&File';
