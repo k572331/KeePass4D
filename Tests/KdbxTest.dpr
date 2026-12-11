@@ -190,6 +190,93 @@ begin
   end;
 end;
 
+procedure Check(var Failed: Integer; Cond: Boolean; const Msg: string);
+begin
+  if Cond then
+    Writeln('OK   ', Msg)
+  else
+  begin
+    Inc(Failed);
+    Writeln('FAIL ', Msg);
+  end;
+end;
+
+// Editing model: history backups, delete/recycle, move, new database round trip.
+procedure EditTests(const Dir: string; var Failed: Integer);
+var
+  K, K2: TKdbxFile;
+  G, Sub, Bin: TPwGroup;
+  E, Ed, E2: TPwEntry;
+  Fn, Before: string;
+  I: Integer;
+begin
+  Fn := TPath.Combine(TPath.GetTempPath, 'kdbx_edit_new.kdbx');
+  K := TKdbxFile.Create;
+  K2 := TKdbxFile.Create;
+  try
+    K.NewDatabase('EditTest');
+    G := K.Database.RootGroup.AddNewGroup('Work');
+    Sub := G.AddNewGroup('Sub');
+    E := G.AddNewEntry;
+    E.Title := 'Mail';
+    E.UserName := 'me';
+    E.Password := 'pw1';
+    E.SetString('Custom', TProtectedString.FromString('c1', False));
+    E.SetBinary('a.txt', TProtectedBinary.Create(TEncoding.UTF8.GetBytes('hello'), True));
+
+    Ed := E.CloneDeep;
+    Check(Failed, not K.ApplyEntryEdit(E, Ed), 'unchanged edit creates no history');
+    Check(Failed, E.History.Count = 0, 'history empty after no-op edit');
+    Ed.Password := 'pw2';
+    Ed.Times.Expires := True;
+    Ed.Times.ExpiryTime := Now + 30;
+    Check(Failed, K.ApplyEntryEdit(E, Ed), 'changed edit reports change');
+    Ed.Free;
+    Check(Failed, (E.History.Count = 1) and (E.History[0].Password = 'pw1'), 'history keeps old password');
+    Check(Failed, (E.Password = 'pw2') and E.Times.Expires, 'entry has new values');
+    Check(Failed, E.History[0].Times.LastModificationTime <= E.Times.LastModificationTime, 'modification time updated');
+    Check(Failed, E.History[0].History.Count = 0, 'backup has no nested history');
+
+    K.HistoryMaxItems := 2;
+    for I := 1 to 4 do
+    begin
+      Ed := E.CloneDeep;
+      Ed.Notes := 'n' + IntToStr(I);
+      K.ApplyEntryEdit(E, Ed);
+      Ed.Free;
+    end;
+    Check(Failed, E.History.Count = 2, 'history limited to HistoryMaxItems');
+
+    Check(Failed, G.MoveEntryHere(E) = False, 'move into same group refused');
+    Check(Failed, Sub.MoveEntryHere(E) and (E.Parent = Sub) and (Sub.Entries.Count = 1) and (G.Entries.Count = 0), 'entry moved');
+    Check(Failed, not Sub.MoveGroupHere(G) and not G.MoveGroupHere(G), 'group cannot move into itself/descendant');
+    Check(Failed, K.Database.RootGroup.MoveGroupHere(Sub) and (Sub.Parent = K.Database.RootGroup), 'group moved');
+
+    E2 := Sub.AddNewEntry;
+    E2.Title := 'Gone';
+    Check(Failed, not K.DeleteEntry(E2), 'delete moves entry to recycle bin');
+    Bin := K.GetRecycleBin(False);
+    Check(Failed, (Bin <> nil) and (Bin.Entries.Count = 1) and (Bin.Entries[0].Title = 'Gone'), 'recycle bin holds entry');
+    Check(Failed, K.DeleteEntry(Bin.Entries[0]) and (Bin.Entries.Count = 0) and
+      (K.Database.DeletedObjects.Count = 1), 'delete inside bin is permanent + recorded');
+
+    Before := FullDump(K);
+    K.SaveToFile('pw', Fn);
+    K2.LoadFromFile('pw', Fn);
+    Check(Failed, (K2.Version shr 16 = 4) and (FullDump(K2) = Before), 'new database save/load round trip');
+    if FullDump(K2) <> Before then
+    begin
+      TFile.WriteAllText(Fn + '.got.txt', FullDump(K2), TEncoding.UTF8);
+      TFile.WriteAllText(Fn + '.want.txt', Before, TEncoding.UTF8);
+    end;
+    Check(Failed, K2.Database.RootGroup.FindEntry(E.Uuid).History.Count = 2, 'history survives round trip');
+    Check(Failed, not K2.UseChaCha20 and K2.UseGZip and K2.UseArgon2, 'defaults AES + GZip + Argon2d');
+  finally
+    K2.Free;
+    K.Free;
+  end;
+end;
+
 var
   Dir, Pw, FilePw, Key, F, Want, Got: string;
   K, K2: TKdbxFile;
@@ -313,6 +400,15 @@ begin
     end;
   finally
     CoUninitialize;
+  end;
+  try
+    EditTests(Dir, Failed);
+  except
+    on E: Exception do
+    begin
+      Inc(Failed);
+      Writeln('FAIL edit tests: ', E.ClassName, ': ', E.Message);
+    end;
   end;
   if Failed > 0 then
   begin

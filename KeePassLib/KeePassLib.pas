@@ -177,6 +177,20 @@ type
     procedure SaveToStream(const APassword: string; Stream: TStream; const AKeyFile: string = '');
     procedure SaveToFile(const APassword: string; const FileName: string; const AKeyFile: string = '');
     function GetSHA256(const Data: TBytes): TBytes;
+    /// Closes the current database and starts an empty one (AES-256, GZip, Argon2d).
+    procedure NewDatabase(const AName: string);
+    /// Recycle bin group; created when missing and CreateIfMissing is set.
+    function GetRecycleBin(CreateIfMissing: Boolean): TPwGroup;
+    /// Moves the entry/group to the recycle bin (if enabled and not already in it),
+    /// otherwise deletes it permanently. Returns True if it was deleted permanently.
+    function DeleteEntry(E: TPwEntry): Boolean;
+    function DeleteGroup(G: TPwGroup): Boolean;
+    /// Applies an edited copy to Target: creates a history backup if the content
+    /// changed (KeePass EntryForm behaviour) and updates the modification time.
+    /// Returns True if something changed.
+    function ApplyEntryEdit(Target, Edited: TPwEntry): Boolean;
+    /// Call after the master key (password/key file) was changed.
+    procedure MasterKeyChangedNow;
     destructor Destroy; override;
   end;
 
@@ -2310,6 +2324,99 @@ begin
     WipeBytes(HmacKey);
     WipeBytes(Payload);
   end;
+end;
+
+procedure TKdbxFile.NewDatabase(const AName: string);
+var
+  Root: TPwGroup;
+begin
+  Close;
+  FDataCipherUuid := TPwUuid.FromHex(UuidCipherAes);
+  FCompressionAlgorithm := TPwCompressionAlgorithm.GZip;
+  FKdfUuid := TPwUuid.FromHex(UuidKdfArgon2d);
+  FKdfParams := nil;
+  FName := AName;
+  FHistoryMaxItems := 10;
+  FHistoryMaxSize := 6 * 1024 * 1024;
+  Root := FDatabase.RootGroup;
+  Root.Uuid := TPwUuid.NewRandom;
+  Root.Name := AName;
+  Root.IconID := 49;
+  Root.Times := NewPwTimes;
+  FIsOpen := True;
+end;
+
+function TKdbxFile.GetRecycleBin(CreateIfMissing: Boolean): TPwGroup;
+begin
+  Result := nil;
+  if not IsEqualGUID(FRecycleBinUUID, TGUID.Empty) then
+    Result := FDatabase.RootGroup.FindGroup(TPwUuid.FromBytes(FRecycleBinUUID.ToByteArray));
+  if (Result = nil) and CreateIfMissing then
+  begin
+    Result := FDatabase.RootGroup.AddNewGroup('Recycle Bin');
+    Result.IconID := 43;
+    Result.EnableAutoType := 'false';
+    Result.EnableSearching := 'false';
+    FRecycleBinUUID := TGUID.Create(Result.Uuid.ToBytes);
+    FRecycleBinChanged := Now;
+  end;
+end;
+
+function TKdbxFile.DeleteEntry(E: TPwEntry): Boolean;
+var
+  Bin: TPwGroup;
+begin
+  Bin := nil;
+  if FRecycleBinEnabled then
+    Bin := GetRecycleBin(True);
+  if (Bin <> nil) and (E.Parent <> Bin) and not TPwGroup(E.Parent).IsDescendantOf(Bin) then
+  begin
+    Bin.MoveEntryHere(E);
+    E.Touch(True);
+    Exit(False);
+  end;
+  FDatabase.DeleteEntry(E);
+  Result := True;
+end;
+
+function TKdbxFile.DeleteGroup(G: TPwGroup): Boolean;
+var
+  Bin: TPwGroup;
+begin
+  if G.Parent = nil then
+    raise EInvalidOperation.Create('The root group cannot be deleted.');
+  Bin := nil;
+  if FRecycleBinEnabled then
+    Bin := GetRecycleBin(True);
+  if (Bin <> nil) and (G <> Bin) and not G.IsDescendantOf(Bin) and not Bin.IsDescendantOf(G) then
+  begin
+    Bin.MoveGroupHere(G);
+    G.Touch(True);
+    Exit(False);
+  end;
+  if (G = Bin) or ((Bin <> nil) and Bin.IsDescendantOf(G)) then
+  begin
+    FRecycleBinUUID := TGUID.Empty;
+    FRecycleBinChanged := Now;
+  end;
+  FDatabase.DeleteGroup(G);
+  Result := True;
+end;
+
+function TKdbxFile.ApplyEntryEdit(Target, Edited: TPwEntry): Boolean;
+begin
+  Result := not Target.ContentEquals(Edited);
+  if Result then
+  begin
+    Target.CreateBackup(FHistoryMaxItems, FHistoryMaxSize);
+    Target.AssignContent(Edited);
+    Target.Touch(True);
+  end;
+end;
+
+procedure TKdbxFile.MasterKeyChangedNow;
+begin
+  FMasterKeyChanged := Now;
 end;
 
 function TKdbxFile.GetUseChaCha20: Boolean;
