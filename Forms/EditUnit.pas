@@ -33,6 +33,8 @@ function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string
 /// Group tree; the group Exclude and its subtree are not offered. Nil on cancel.
 function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
 function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+/// Optional mouse/text entropy prompt for key file creation; False on cancel.
+function CollectEntropyDialog(AOwner: TComponent; out Entropy: TBytes): Boolean;
 /// New password and/or key file for the open database; False on cancel.
 /// Requires the current credentials (verified through Verify) before a new key is accepted.
 function ChangeMasterKeyDialog(AOwner: TComponent; HasKeyFile: Boolean;
@@ -154,6 +156,8 @@ var
 begin
   B := AddButton(F, 'OK', F.ClientWidth - 168, F.ClientHeight - 34, 76, OkProc);
   B.Default := True;
+  if not Assigned(OkProc) then
+    B.ModalResult := mrOk;
   B := AddButton(F, 'Cancel', F.ClientWidth - 84, F.ClientHeight - 34, 76, nil);
   B.Cancel := True;
   B.ModalResult := mrCancel;
