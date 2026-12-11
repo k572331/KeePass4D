@@ -94,10 +94,107 @@ begin
   end;
 end;
 
+function TimeStr(T: TDateTime): string;
+begin
+  Result := IntToStr(Round((T - EncodeDate(1, 1, 1)) * 86400));
+end;
+
+function TimesStr(const T: TPwTimes): string;
+begin
+  Result := Format('%s,%s,%s,%s,%s,%d,%s', [TimeStr(T.CreationTime),
+    TimeStr(T.LastModificationTime), TimeStr(T.LastAccessTime), TimeStr(T.ExpiryTime),
+    BoolToStr(T.Expires, True), T.UsageCount, TimeStr(T.LocationChanged)]);
+end;
+
+procedure FullEntry(E: TPwEntry; const Path: string; Lines: TList<string>);
+var
+  S: TPwStringItem;
+  B: TPwBinaryItem;
+  C: TPwCustomItem;
+  A: TPwAutoTypeAssociation;
+  H: TPwEntry;
+  Part: string;
+begin
+  Part := Format('%s|%s|%d|%s|%s|%s|%s|%s|%s', [Path, E.Uuid.ToHex, E.IconID,
+    E.CustomIconUuid.ToHex, E.ForegroundColor, E.BackgroundColor, E.OverrideURL, E.Tags,
+    TimesStr(E.Times)]);
+  Lines.Add('EF|' + Part);
+  for S in E.Strings do
+    Lines.Add(Format('ES|%s|%s|%s|%s|%s', [E.Uuid.ToHex, TimeStr(E.Times.LastModificationTime),
+      S.Key, S.Value.AsString.Replace(#13, '').Replace(#10, '\n'),
+      BoolToStr(S.Value.IsProtected, True)]));
+  for B in E.Binaries do
+    Lines.Add(Format('EB|%s|%s|%d|%s|%s', [E.Uuid.ToHex, B.Key, B.Value.Length,
+      HashBytes(B.Value.GetBytes), BoolToStr(B.Value.IsProtected, True)]));
+  for C in E.CustomData do
+    Lines.Add(Format('EC|%s|%s|%s|%s', [E.Uuid.ToHex, C.Key, C.Value, TimeStr(C.LastModificationTime)]));
+  Lines.Add(Format('EA|%s|%s|%d|%s', [E.Uuid.ToHex, BoolToStr(E.AutoType.Enabled, True),
+    E.AutoType.DataTransferObfuscation, E.AutoType.DefaultSequence]));
+  for A in E.AutoType.Associations do
+    Lines.Add(Format('EW|%s|%s|%s', [E.Uuid.ToHex, A.Window, A.KeystrokeSequence]));
+  for H in E.History do
+  begin
+    Lines.Add(Format('EH|%s|%s', [E.Uuid.ToHex, TimesStr(H.Times)]));
+    for S in H.Strings do
+      Lines.Add(Format('EHS|%s|%s|%s|%s|%s', [E.Uuid.ToHex, TimeStr(H.Times.LastModificationTime),
+        S.Key, S.Value.AsString, BoolToStr(S.Value.IsProtected, True)]));
+    for B in H.Binaries do
+      Lines.Add(Format('EHB|%s|%s|%d', [E.Uuid.ToHex, B.Key, B.Value.Length]));
+  end;
+end;
+
+procedure FullGroup(G: TPwGroup; const Path: string; Lines: TList<string>);
+var
+  E: TPwEntry;
+  Sub: TPwGroup;
+  C: TPwCustomItem;
+begin
+  Lines.Add(Format('GF|%s|%s|%s|%s|%d|%s|%s|%s|%s|%s|%s|%s', [Path, G.Uuid.ToHex, G.Name, G.Notes,
+    G.IconID, G.CustomIconUuid.ToHex, TimesStr(G.Times), BoolToStr(G.IsExpanded, True),
+    G.DefaultAutoTypeSequence, G.EnableAutoType, G.EnableSearching, G.LastTopVisibleEntry.ToHex]));
+  for C in G.CustomData do
+    Lines.Add(Format('GC|%s|%s|%s', [G.Uuid.ToHex, C.Key, C.Value]));
+  for E in G.Entries do
+    FullEntry(E, Path, Lines);
+  for Sub in G.Groups do
+    FullGroup(Sub, Path + '/' + Sub.Name, Lines);
+end;
+
+// Everything the model and Meta hold, for round-trip comparison.
+function FullDump(K: TKdbxFile): string;
+var
+  Lines: TList<string>;
+  D: TPwDeletedObject;
+  I: TPwCustomIcon;
+  P: TPair<string, string>;
+begin
+  Lines := TList<string>.Create;
+  try
+    Lines.Add(Format('M|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s', [K.Name, K.Description.Text,
+      K.DefaultUserName, TimeStr(K.NameChanged), TimeStr(K.MasterKeyChanged),
+      K.MaintenanceHistoryDays, K.MasterKeyChangeRec, K.MasterKeyChangeForce,
+      Integer(K.HistoryMaxItems), IntToStr(K.HistoryMaxSize), BoolToStr(K.RecycleBinEnabled, True)]));
+    Lines.Add(Format('MP|%d|%s|%s|%s|%d', [Byte(K.TMemoryProtection),
+      GUIDToString(K.RecycleBinUUID), GUIDToString(K.EntryTemplatesGroup),
+      GUIDToString(K.LastSelectedGroup), K.Color]));
+    for P in K.CustomData do
+      Lines.Add('MC|' + P.Key + '|' + P.Value);
+    for D in K.Database.DeletedObjects do
+      Lines.Add('D|' + D.Uuid.ToHex + '|' + TimeStr(D.DeletionTime));
+    for I in K.Database.CustomIcons do
+      Lines.Add(Format('I|%s|%s|%s|%s', [I.Uuid.ToHex, I.Name, HashBytes(I.Data), TimeStr(I.LastModificationTime)]));
+    FullGroup(K.Database.RootGroup, '', Lines);
+    Result := Join(Lines, #10);
+  finally
+    Lines.Free;
+  end;
+end;
+
 var
   Dir, Pw, FilePw, Key, F, Want, Got: string;
-  K: TKdbxFile;
-  Failed: Integer;
+  K, K2: TKdbxFile;
+  Failed, Vr: Integer;
+  Before, OutF, OutDir: string;
 begin
   Failed := 0;
   CoInitialize(nil);
@@ -129,6 +226,55 @@ begin
           begin
             Inc(Failed);
             Writeln('FAIL ', ExtractFileName(F), ': ', E.ClassName, ': ', E.Message);
+          end;
+        end;
+        try
+          K.LoadFromFile(FilePw, F, True, Key);
+          Before := FullDump(K);
+          OutDir := TPath.Combine(Dir, 'written');
+          TDirectory.CreateDirectory(OutDir);
+          for Vr := 0 to 2 do
+          begin
+            case Vr of
+              1: begin K.UseChaCha20 := True; K.UseGZip := False; K.UseArgon2 := not K.UseArgon2; end;
+              2: begin K.UseChaCha20 := False; K.UseGZip := True; K.UseArgon2 := True; end;
+            end;
+            if Vr = 0 then
+              OutF := TPath.Combine(OutDir, ExtractFileName(F))
+            else
+              OutF := TPath.Combine(OutDir, Format('v%d_%s', [Vr, ExtractFileName(F)]));
+            K.SaveToFile(FilePw, OutF, Key);
+            if TFile.Exists(F + '.pw') then TFile.Copy(F + '.pw', OutF + '.pw', True);
+            if TFile.Exists(F + '.key') then TFile.Copy(F + '.key', OutF + '.key', True);
+            TFile.Copy(F + '.expected', OutF + '.expected', True);
+            K2 := TKdbxFile.Create;
+            try
+              K2.LoadFromFile(FilePw, OutF, True, Key);
+              if (K2.Version shr 16 <> 4) or (FullDump(K2) <> Before) then
+              begin
+                Inc(Failed);
+                Writeln('DIFF round trip Vr ', Vr, ' of ', ExtractFileName(F));
+                TFile.WriteAllText(OutF + '.got.txt', FullDump(K2), TEncoding.UTF8);
+                TFile.WriteAllText(OutF + '.want.txt', Before, TEncoding.UTF8);
+              end
+              else
+                Writeln('OK   round trip Vr ', Vr, ' of ', ExtractFileName(F));
+              try
+                K2.LoadFromFile(FilePw + 'x', OutF, True, Key);
+                Inc(Failed);
+                Writeln('FAIL written file accepts wrong password');
+              except
+                on EKdbxPasswordError do ;
+              end;
+            finally
+              K2.Free;
+            end;
+          end;
+        except
+          on E: Exception do
+          begin
+            Inc(Failed);
+            Writeln('FAIL round trip ', ExtractFileName(F), ': ', E.ClassName, ': ', E.Message);
           end;
         end;
         try

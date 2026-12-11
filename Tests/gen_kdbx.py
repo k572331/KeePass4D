@@ -1,7 +1,8 @@
-﻿"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
+"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
 
 Requires: pip install pykeepass pycryptodomex
 Usage:    python gen_kdbx.py <output dir>
+          python gen_kdbx.py --verify <dir>  (pykeepass check of <dir>\written\*.kdbx saved by KdbxTest)
 """
 import base64, gzip, hashlib, os, struct, sys, uuid
 from xml.sax.saxutils import escape
@@ -197,7 +198,54 @@ def sidecar(path, password, keyfile_path):
             f.write(keyfile_path)
 
 
+def dump_db(kp):
+    lines = []
+    for g in kp.groups:
+        if g.is_root_group or g.path is None or g.path[0] == 'Recycle Bin':
+            continue
+        lines.append('G|' + '/'.join(g.path))
+    for e in kp.entries:
+        gp = '/'.join(e.group.path) if e.group.path else ''
+        cf = ';'.join('%s=%s' % (k, v) for k, v in sorted(e.custom_properties.items()))
+        bs = ';'.join('%s:%d:%s' % (a.filename, len(a.data), sha8(a.data))
+                      for a in sorted(e.attachments, key=lambda a: a.filename))
+        lines.append('E|%s|%s|%s|%s|%s|%s|%d|%s|%s' % (
+            gp, e.title or '', e.username or '', e.password or '', e.url or '',
+            (e.notes or '').replace('\n', '\\n'), len(e.history), cf, bs))
+    return '\n'.join(sorted(lines)) + '\n'
+
+
+def verify(d):
+    from pykeepass import PyKeePass
+    wdir = os.path.join(d, 'written')
+    bad = n = 0
+    for fn in sorted(os.listdir(wdir)):
+        if not fn.endswith('.kdbx'):
+            continue
+        p = os.path.join(wdir, fn)
+        if os.path.exists(p + '.pw'):
+            pw = open(p + '.pw', encoding='utf-8').read() or None
+        else:
+            pw = open(os.path.join(d, 'password.txt'), encoding='utf-8').read()
+        kf = None
+        if os.path.exists(p + '.key'):
+            kf = open(p + '.key', encoding='utf-8').read().strip() or None
+        n += 1
+        try:
+            got = dump_db(PyKeePass(p, password=pw, keyfile=kf))
+            ok = got == open(p + '.expected', encoding='utf-8').read()
+        except Exception as ex:
+            got, ok = 'ERR %r' % ex, False
+        print('%s %s' % ('OK  ' if ok else 'FAIL', fn))
+        if not ok:
+            bad += 1
+            print(got)
+    print('%d files, %d failed' % (n, bad))
+    return bad
+
 if __name__ == '__main__':
+    if sys.argv[1] == '--verify':
+        sys.exit(1 if verify(sys.argv[2]) else 0)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     make_v4(os.path.join(out, 'v4_argon2d_aes.kdbx'), 'argon2d', 'aes')

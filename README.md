@@ -6,7 +6,7 @@ project: the library can read and decrypt KDBX files, the UI is minimal.
 
 ## Current capabilities
 
-- **Formats:** KDBX 3.x and 4.x (read only)
+- **Formats:** KDBX 3.x and 4.x read; KDBX 4.1 write (AES/ChaCha20, AES-KDF/Argon2d/Argon2id, GZip optional)
 - **Ciphers:** AES-256-CBC, ChaCha20 (Salsa20 and ChaCha20 inner/protected stream)
 - **KDFs:** AES-KDF, Argon2d, Argon2id (VariantDictionary KDF parameters)
 - **Integrity:** header hash, header HMAC and HMAC block stream (KDBX 4), hashed block stream (KDBX 3)
@@ -19,7 +19,7 @@ project: the library can read and decrypt KDBX files, the UI is minimal.
 
 ## Known limitations / open items
 
-- No writer (databases cannot be saved)
+- Writer always saves as KDBX 4.1 (v3 files are upgraded); unknown Meta/XML elements, group tags, previous parent group and a pure black Meta colour are not preserved; no UI save yet (API: `TKdbxFile.SaveToFile`)
 - No Windows user account key component
 - No ArcFour inner stream (legacy)
 - Read-only minimal UI (no editing, attachment export, search); no password generator, TOTP, auto-type, import/export or plugins
@@ -44,10 +44,11 @@ build.cmd KdbxTest
 out\CryptoTest.exe
 python gen_kdbx.py C:\Temp\kdbx     & rem needs: pip install pykeepass pycryptodomex
 out\KdbxTest.exe C:\Temp\kdbx
+python gen_kdbx.py --verify C:\Temp\kdbx   & rem opens files written by KdbxTest with pykeepass
 ```
 
 `CryptoTest` checks the crypto primitives against reference vectors (`crypto_ref.py`);
-`KdbxTest` loads generated KDBX 3/4 databases and compares them with independent dumps.
+`KdbxTest` loads generated KDBX 3/4 databases and compares them with independent dumps, then re-saves each (3 cipher/KDF/GZip variants), reloads and compares (round trip).
 
 ## Project structure
 

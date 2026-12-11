@@ -77,6 +77,9 @@ function RandomBytes(Count: Integer): TBytes;
 /// AES-256-CBC decryption with PKCS#7 padding (Windows CryptoAPI).
 function AesCbcDecrypt(const Key, IV, Data: TBytes): TBytes;
 
+/// AES-256-CBC encryption with PKCS#7 padding (Windows CryptoAPI).
+function AesCbcEncrypt(const Key, IV, Data: TBytes): TBytes;
+
 /// AES-KDF of KeePass: encrypts the 32 byte Key Rounds times (AES-256-ECB)
 /// with Seed and returns SHA-256 of the result.
 function AesKdfTransform(const Key, Seed: TBytes; Rounds: UInt64): TBytes;
@@ -417,6 +420,38 @@ begin
       Result := Copy(Data);
       Len := Length(Result);
       Win32Check(CryptDecrypt(hKey, 0, True, 0, Result[0], Len));
+      SetLength(Result, Len);
+    finally
+      CryptDestroyKey(hKey);
+    end;
+  finally
+    CryptReleaseContext(hProv, 0);
+  end;
+end;
+
+function AesCbcEncrypt(const Key, IV, Data: TBytes): TBytes;
+var
+  hProv: HCRYPTPROV;
+  hKey: HCRYPTKEY;
+  Mode, Len: DWORD;
+begin
+  if Length(IV) <> 16 then
+    raise ECryptoError.Create('AES IV must be 16 bytes.');
+
+  hProv := 0;
+  hKey := 0;
+  Win32Check(CryptAcquireContext(hProv, nil, nil, PROV_RSA_AES, CRYPT_VERIFYCONTEXT));
+  try
+    ImportAesKey(hProv, Key, hKey);
+    try
+      Win32Check(CryptSetKeyParam(hKey, KP_IV, IV[0], 0));
+      Mode := CRYPT_MODE_CBC;
+      Win32Check(CryptSetKeyParam(hKey, KP_MODE, Mode, 0));
+      Len := Length(Data);
+      SetLength(Result, Length(Data) + 32);
+      if Len > 0 then
+        Move(Data[0], Result[0], Len);
+      Win32Check(CryptEncrypt(hKey, 0, True, 0, Result[0], Len, Length(Result)));
       SetLength(Result, Len);
     finally
       CryptDestroyKey(hKey);
