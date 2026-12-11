@@ -10,6 +10,7 @@ uses
   KeePassLib.Crypto in 'KeePassLib\KeePassLib.Crypto.pas',
   KeePassLib.Argon2 in 'KeePassLib\KeePassLib.Argon2.pas',
   KeePassLib.Model in 'KeePassLib\KeePassLib.Model.pas',
+  KeePassLib.Keys in 'KeePassLib\KeePassLib.Keys.pas',
   PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm};
 
 {$R *.res}

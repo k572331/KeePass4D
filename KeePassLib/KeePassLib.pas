@@ -115,7 +115,7 @@ type
     function GetCustomData: TDictionary<string, string>;
 
     procedure ReadHeader;
-    function GetCompositeKey(const APassword: string): TBytes;
+    function GetCompositeKey(const APassword, AKeyFile: string): TBytes;
     function TransformKey(const CompositeKey: TBytes): TBytes;
     function GetMasterKey(const MasterSeed, TransformedKey: TBytes): TBytes;
     function DecryptPayload3(const MasterKey: TBytes): TBytes;
@@ -157,8 +157,8 @@ type
 
     constructor Create; overload;
     constructor Create(const APassword: string; Stream: TStream; AOwnsStream: Boolean = False); overload;
-    procedure LoadFromStream(const APassword: string; Stream: TStream; AOwnsStream: Boolean = True);
-    procedure LoadFromFile(const APassword: string; const FileName: string; AOwnStream: Boolean = True);
+    procedure LoadFromStream(const APassword: string; Stream: TStream; AOwnsStream: Boolean = True; const AKeyFile: string = '');
+    procedure LoadFromFile(const APassword: string; const FileName: string; AOwnStream: Boolean = True; const AKeyFile: string = '');
     procedure Close;
     function GetSHA256(const Data: TBytes): TBytes;
     destructor Destroy; override;
@@ -179,7 +179,7 @@ implementation
 
 uses
   KeePassLib.Wincrypt, System.Security.Cryptography,
-  KeePassLib.Crypto, KeePassLib.Argon2, System.ZLib,
+  KeePassLib.Crypto, KeePassLib.Keys, KeePassLib.Argon2, System.ZLib,
   Xml.XmlDoc, Xml.XmlDom, Xml.XmlIntf, System.Variants, System.DateUtils,
   Vcl.GraphUtil, System.NetEncoding, System.StrUtils;
 
@@ -925,21 +925,16 @@ begin
   Result := FColor;
 end;
 
-function TKdbxFile.GetCompositeKey(const APassword: string): TBytes;
+function TKdbxFile.GetCompositeKey(const APassword, AKeyFile: string): TBytes;
 var
-  PasswordUTF8Bytes: TBytes;
-  PasswordHash  : TBytes;
-  Sha256: TSHA256CryptoServiceProvider;
+  KeyData: TBytes;
 begin
-  // Calculate hash of password
-  PasswordUTF8Bytes := TEncoding.UTF8.GetBytes(APassword);
-
-  Sha256 := TSHA256CryptoServiceProvider.Create;
+  if AKeyFile <> '' then
+    KeyData := LoadKeyFile(AKeyFile);
   try
-    PasswordHash := Sha256.ComputeHash(PasswordUTF8Bytes);
-    Result := Sha256.ComputeHash(PasswordHash);
+    Result := BuildCompositeKey(APassword, APassword <> '', KeyData, AKeyFile <> '');
   finally
-    Sha256.Free;
+    WipeBytes(KeyData);
   end;
 end;
 
@@ -1070,17 +1065,17 @@ begin
 end;
 
 procedure TKdbxFile.LoadFromFile(const APassword, FileName: string;
-  AOwnStream: Boolean);
+  AOwnStream: Boolean; const AKeyFile: string);
 var
   FS: TFileStream;
 begin
   Close;
   FS := TFileStream.Create(FileName, fmOpenRead);
-  LoadFromStream(APassword, FS, True);
+  LoadFromStream(APassword, FS, True, AKeyFile);
 end;
 
 procedure TKdbxFile.LoadFromStream(const APassword: string; Stream: TStream;
-  AOwnsStream: Boolean);
+  AOwnsStream: Boolean; const AKeyFile: string);
 var
   CompositeKey    : TBytes;
   TransformedKey  : TBytes;
@@ -1098,8 +1093,8 @@ begin
     FStream := Stream;
     FOwnsStream := AOwnsStream;
 
-    if APassword = '' then
-      raise EKdbxPasswordError.Create('Password is empty!');
+    if (APassword = '') and (AKeyFile = '') then
+      raise EKdbxPasswordError.Create('Password and key file are empty!');
 
     Count := Stream.Size - Stream.Position;
     SetLength(FFileData, Count);
@@ -1108,7 +1103,7 @@ begin
 
     ReadHeader;
 
-    CompositeKey := GetCompositeKey(APassword);
+    CompositeKey := GetCompositeKey(APassword, AKeyFile);
     try
       TransformedKey := TransformKey(CompositeKey);
       MasterKey := GetMasterKey(FMasterSeed, TransformedKey);

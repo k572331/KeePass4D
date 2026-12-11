@@ -12,6 +12,7 @@ uses
   KeePassLib.Model in '..\KeePassLib\KeePassLib.Model.pas',
   KeePassLib.Crypto in '..\KeePassLib\KeePassLib.Crypto.pas',
   KeePassLib.Argon2 in '..\KeePassLib\KeePassLib.Argon2.pas',
+  KeePassLib.Keys in '..\KeePassLib\KeePassLib.Keys.pas',
   KeePassLib.Wincrypt in '..\KeePassLib\KeePassLib.Wincrypt.pas',
   System.Security.Cryptography in '..\KeePassLib\System.Security.Cryptography.pas',
   KeePassLib.BCrypt in '..\KeePassLib\KeePassLib.BCrypt.pas',
@@ -94,7 +95,7 @@ begin
 end;
 
 var
-  Dir, Pw, F, Want, Got: string;
+  Dir, Pw, FilePw, Key, F, Want, Got: string;
   K: TKdbxFile;
   Failed: Integer;
 begin
@@ -106,9 +107,13 @@ begin
     for F in TDirectory.GetFiles(Dir, '*.kdbx') do
     begin
       K := TKdbxFile.Create;
+      FilePw := Pw;
+      Key := '';
+      if TFile.Exists(F + '.pw') then FilePw := TFile.ReadAllText(F + '.pw', TEncoding.UTF8);
+      if TFile.Exists(F + '.key') then Key := TFile.ReadAllText(F + '.key', TEncoding.UTF8);
       try
         try
-          K.LoadFromFile(Pw, F);
+          K.LoadFromFile(FilePw, F, True, Key);
           Got := Dump(K.Database);
           Want := TFile.ReadAllText(F + '.expected', TEncoding.UTF8).Replace(#13, '');
           if Got = Want then
@@ -127,7 +132,7 @@ begin
           end;
         end;
         try
-          K.LoadFromFile(Pw + 'x', F);
+          K.LoadFromFile(FilePw + 'x', F, True, Key);
           Inc(Failed);
           Writeln('FAIL ', ExtractFileName(F), ': wrong password accepted');
         except
@@ -140,6 +145,24 @@ begin
         end;
       finally
         K.Free;
+      end;
+    end;
+  if TFile.Exists(TPath.Combine(Dir, 'key_badhash.key')) then
+    try
+      K := TKdbxFile.Create;
+      try
+        K.LoadFromFile('', TPath.Combine(Dir, 'v4_keyonly_xml2.kdbx'), True, TPath.Combine(Dir, 'key_badhash.key'));
+        Inc(Failed);
+        Writeln('FAIL bad key file hash accepted');
+      finally
+        K.Free;
+      end;
+    except
+      on EKeyFileError do Writeln('OK   bad key file hash rejected');
+      on E: Exception do
+      begin
+        Inc(Failed);
+        Writeln('FAIL bad key file gave ', E.ClassName, ': ', E.Message);
       end;
     end;
   finally

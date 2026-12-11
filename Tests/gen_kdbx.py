@@ -1,4 +1,4 @@
-"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
+﻿"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
 
 Requires: pip install pykeepass pycryptodomex
 Usage:    python gen_kdbx.py <output dir>
@@ -37,8 +37,8 @@ def expected(path):
         f.write('\n'.join(sorted(lines)) + '\n')
 
 
-def make_v4(path, kdf, cipher):
-    kp = create_database(path, password=PW)
+def make_v4(path, kdf, cipher, keyfile=None, password=PW):
+    kp = create_database(path, password=password or None, keyfile=keyfile)
     kdb = kp.kdbx.header.value.dynamic_header
     d = kdb.kdf_parameters.data.dict
     if kdf == 'argon2id':
@@ -77,7 +77,7 @@ def hashed_blocks(data):
     return out + struct.pack('<I', idx) + b'\0' * 32 + struct.pack('<i', 0)
 
 
-def make_v3(path):
+def make_v3(path, keydata=None, password=PW):
     rounds = 2000
     master_seed, tseed, iv = os.urandom(32), os.urandom(32), os.urandom(16)
     psk, start = os.urandom(32), os.urandom(32)
@@ -141,7 +141,8 @@ def make_v3(path):
            + '<DeletedObjects><DeletedObject><UUID>%s</UUID><DeletionTime>%s</DeletionTime></DeletedObject>'
              '</DeletedObjects></Root></KeePassFile>' % (b64(uuid.uuid4().bytes), T))
 
-    ck = hashlib.sha256(hashlib.sha256(PW.encode('utf-8')).digest()).digest()
+    comp = (hashlib.sha256(password.encode('utf-8')).digest() if password else b'') + (keydata or b'')
+    ck = hashlib.sha256(comp).digest()
     ecb = AES.new(tseed, AES.MODE_ECB)
     for _ in range(rounds):
         ck = ecb.encrypt(ck)
@@ -162,6 +163,40 @@ def make_v3(path):
     expected(path + '.expected')
 
 
+def key_xml_v2(key):
+    h = hashlib.sha256(key).hexdigest()[:8].upper()
+    hx = key.hex().upper()
+    body = ' '.join(hx[i:i + 8] for i in range(0, 64, 8))
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<KeyFile><Meta><Version>2.0</Version></Meta>'
+            '<Key><Data Hash="%s">\n%s\n</Data></Key></KeyFile>' % (h, body)).encode()
+
+
+def key_xml_v1(key):
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<KeyFile><Meta><Version>1.00</Version></Meta>'
+            '<Key><Data>%s</Data></Key></KeyFile>' % base64.b64encode(key).decode()).encode()
+
+
+def keyfile_cases():
+    k = os.urandom(32)
+    arbitrary = b'some arbitrary key file content\n' * 10
+    # (name, file bytes, key component used in the composite key)
+    return [
+        ('xml2', key_xml_v2(k), k),
+        ('xml1', key_xml_v1(k), k),
+        ('raw32', k, k),
+        ('hex64', k.hex().encode(), k),
+        ('other', arbitrary, hashlib.sha256(arbitrary).digest()),
+    ]
+
+
+def sidecar(path, password, keyfile_path):
+    with open(path + '.pw', 'w', encoding='utf-8', newline='') as f:
+        f.write(password)
+    if keyfile_path:
+        with open(path + '.key', 'w', encoding='utf-8', newline='') as f:
+            f.write(keyfile_path)
+
+
 if __name__ == '__main__':
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
@@ -170,3 +205,20 @@ if __name__ == '__main__':
     make_v3(os.path.join(out, 'v3_aeskdf.kdbx'))
     with open(os.path.join(out, 'password.txt'), 'w', encoding='utf-8', newline='') as f:
         f.write(PW)
+    # key file variants: password+keyfile and keyfile only (KDBX 4 via pykeepass, KDBX 3 via own writer)
+    for name, data, comp in keyfile_cases():
+        kf = os.path.abspath(os.path.join(out, 'key_%s.key' % name))
+        with open(kf, 'wb') as f:
+            f.write(data)
+        for pw, tag in ((PW, 'pwkey'), ('', 'keyonly')):
+            p4 = os.path.join(out, 'v4_%s_%s.kdbx' % (tag, name))
+            make_v4(p4, 'argon2d', 'aes', keyfile=kf, password=pw)
+            sidecar(p4, pw, kf)
+            p3 = os.path.join(out, 'v3_%s_%s.kdbx' % (tag, name))
+            make_v3(p3, keydata=comp, password=pw)
+            sidecar(p3, pw, kf)
+    # corrupted XML key file: hash mismatch must be rejected
+    bad = key_xml_v2(os.urandom(32)).replace(b'Hash="', b'Hash="0')[:0] or key_xml_v2(os.urandom(32))
+    bad = bad.replace(b'<Data Hash="', b'<Data Hash="FFFFFFFF" X="')
+    with open(os.path.join(out, 'key_badhash.key'), 'wb') as f:
+        f.write(bad)
