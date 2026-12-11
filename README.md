@@ -1,6 +1,66 @@
-# KeePass4D
+﻿# KeePass4D
 
-KeePass4D is password manager written in Delphi with Kdbx format support.
+KeePass4D is a Delphi port of the [KeePass](https://keepass.info/) password manager
+(reference: KeePass 2.62), focused on the KDBX database format. It is an early-stage
+project: the library can read and decrypt KDBX files, the UI is minimal.
 
-Add Support for kdbx4.x standard.
+## Current capabilities
 
+- **Formats:** KDBX 3.x and 4.x (read only)
+- **Ciphers:** AES-256-CBC, ChaCha20 (Salsa20 and ChaCha20 inner/protected stream)
+- **KDFs:** AES-KDF, Argon2d, Argon2id (VariantDictionary KDF parameters)
+- **Integrity:** header hash, header HMAC and HMAC block stream (KDBX 4), hashed block stream (KDBX 3)
+- **Validation:** cipher/KDF UUIDs, header bounds, wrong password detection (`EKdbxPasswordError`)
+- **Data model** (`KeePassLib.Model`): groups, entries, history, custom fields, binaries,
+  protected strings, custom icons, custom data, deleted objects, auto-type settings
+- **XML:** Meta and Root parsing, including protected value decryption
+
+## Known limitations / open items
+
+- No writer (databases cannot be saved)
+- Password-only master key: no key file, no composite key (Windows user account)
+- No ArcFour inner stream (legacy)
+- Minimal UI; no search, password generator, TOTP, auto-type, import/export or plugins
+
+See `TODO.md` and `ChangeLog.md`.
+
+## Build
+
+Requires Delphi 13 (RAD Studio 37.0), Win64 target.
+
+```bat
+call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat"
+msbuild KeePass.dproj /p:Config=Debug /p:Platform=Win64
+```
+
+### Tests
+
+```bat
+cd Tests
+build.cmd CryptoTest
+build.cmd KdbxTest
+out\CryptoTest.exe
+python gen_kdbx.py C:\Temp\kdbx     & rem needs: pip install pykeepass pycryptodomex
+out\KdbxTest.exe C:\Temp\kdbx
+```
+
+`CryptoTest` checks the crypto primitives against reference vectors (`crypto_ref.py`);
+`KdbxTest` loads generated KDBX 3/4 databases and compares them with independent dumps.
+
+## Project structure
+
+| Path | Content |
+|---|---|
+| `KeePass.dpr`, `MainUnit.*` | Application and main form |
+| `KeePassLib\KeePassLib.pas` | `TKdbxFile`: header, key derivation, payload decryption, XML parsing |
+| `KeePassLib\KeePassLib.Model.pas` | Database, group, entry data model |
+| `KeePassLib\KeePassLib.Crypto.pas` | Salsa20, ChaCha20, HMAC, AES-KDF |
+| `KeePassLib\KeePassLib.Argon2.pas` | Argon2 and BLAKE2b |
+| `KeePassLib\*Wincrypt*`, `BCrypt`, `System.Security.Cryptography.pas` | Windows crypto API wrappers |
+| `Tests\` | Console tests and Python reference/generator scripts |
+
+## License and credits
+
+Licensed under the GNU GPL v3 or later, see `LICENSE.md`. KeePass4D is derived from and
+modelled after [KeePass](https://keepass.info/) by Dominik Reichl (GPL); the behaviour and
+file format follow the KeePass 2.62 sources.
