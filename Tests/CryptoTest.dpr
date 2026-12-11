@@ -70,6 +70,13 @@ begin
   Line('argon2d_sec', Argon2Hash(Pwd, Salt, Ascii('secret'), Ascii('assoc'), 1, 64, 1, $13, 32, Argon2TypeD));
 
   Line('aeskdf', AesKdfTransform(Seq(32, 0), Seq(32, 100), 1000));
-  Padded := AesCbcDecrypt(Seq(32, 7), Seq(16, 9), Seq(48, 0));
-  Writeln('aescbc_len=', Length(Padded));
+  // Garbage ciphertext must be rejected (invalid PKCS#7 padding -> NTE_BAD_DATA)
+  try
+    Padded := AesCbcDecrypt(Seq(32, 7), Seq(16, 9), Seq(48, 0));
+    Writeln('aescbc_badpad=NOT_REJECTED len=', Length(Padded));
+    ExitCode := 1;
+  except
+    on E: EOSError do
+      Writeln('aescbc_badpad=rejected');
+  end;
 end.
