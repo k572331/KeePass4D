@@ -15,14 +15,15 @@ project: the library can read and decrypt KDBX files, the UI is minimal.
   protected strings, custom icons, custom data, deleted objects, auto-type settings
 - **XML:** Meta and Root parsing, including protected value decryption
 - **Master key:** password and/or key file (XML v1/v2 with hash check, 32-byte raw, 64-char hex, any file via SHA-256)
+- **Editing UI:** File > New database (Argon2d + AES, password and/or existing key file), Save / Save as, dirty tracking with prompt on close/open/new; add/edit/delete/move groups and entries (title, user name, password with show/hide, URL, notes, custom fields, expiry, icon), attachments add/remove/save as; deleting moves to the recycle bin (permanent delete inside it); editing an entry creates a history entry and updates modification times like KeePass 2.62 (not interactively tested by the author of this change; model logic covered by `KdbxTest`)
 - **UI:** open dialog (password + key file), group tree, entry list, details with masked password and copy-to-clipboard (auto-cleared), attachments and history lists
 
 ## Known limitations / open items
 
-- Writer always saves as KDBX 4.1 (v3 files are upgraded); unknown Meta/XML elements, group tags, previous parent group and a pure black Meta colour are not preserved; no UI save yet (API: `TKdbxFile.SaveToFile`)
+- Writer always saves as KDBX 4.1 (v3 files are upgraded); unknown Meta/XML elements, group tags, previous parent group and a pure black Meta colour are not preserved; saving from the UI (File > Save / Save as) uses the password and key file entered at open/new, kept in memory only until the database is closed
 - No Windows user account key component
 - No ArcFour inner stream (legacy)
-- Read-only minimal UI (no editing, attachment export, search); no password generator, TOTP, auto-type, import/export or plugins
+- Minimal UI (no search, no key file generation, no drag and drop, no undo); no password generator, TOTP, auto-type, import/export or plugins
 
 See `TODO.md` and `ChangeLog.md`.
 
