@@ -29,6 +29,16 @@ type
 function LoadKeyFileBytes(const Data: TBytes): TBytes;
 function LoadKeyFile(const FileName: string): TBytes;
 
+/// Content of a new KeePass 2.x XML key file (version 2.0, hex key with hash).
+/// The key is 32 CSPRNG bytes; optional user entropy is mixed in like
+/// KcpKeyFile.Create (SHA-256(entropy + random)).
+function CreateKeyFileBytes(const AdditionalEntropy: TBytes): TBytes;
+/// Writes a new key file; raises EKeyFileError if the file already exists.
+procedure CreateKeyFile(const FileName: string; const AdditionalEntropy: TBytes);
+
+/// Rough password strength in bits (character pool size * length).
+function PasswordQualityBits(const Password: string): Double;
+
 /// SHA-256 of the concatenated component hashes. Password hash is
 /// SHA-256(UTF-8 password), key file component is the key file key.
 function BuildCompositeKey(const Password: string; HasPassword: Boolean;
@@ -177,6 +187,97 @@ begin
   finally
     WipeBytes(Data);
   end;
+end;
+
+function BytesToHex(const B: TBytes): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(B) do
+    Result := Result + IntToHex(B[I], 2);
+end;
+
+function CreateKeyFileBytes(const AdditionalEntropy: TBytes): TBytes;
+var
+  Random32, Key, Cmp, Hash: TBytes;
+  Hex, Body, Xml: string;
+  I: Integer;
+begin
+  Random32 := RandomBytes(32);
+  if Length(Random32) <> 32 then
+    raise EKeyFileError.Create('Random number generator failed.');
+  if Length(AdditionalEntropy) = 0 then
+    Key := Copy(Random32)
+  else
+  begin
+    Cmp := ConcatBytes(AdditionalEntropy, Random32);
+    Key := SHA256(Cmp);
+    WipeBytes(Cmp);
+  end;
+  Hash := Copy(SHA256(Key), 0, 4);
+  Hex := BytesToHex(Key);
+  Body := '';
+  for I := 0 to Length(Hex) - 1 do
+  begin
+    if (I and $1F) = 0 then
+      Body := Body + #13#10#9#9#9
+    else if (I and $07) = 0 then
+      Body := Body + ' ';
+    Body := Body + Hex[I + 1];
+  end;
+  Body := Body + #13#10#9#9;
+  Xml := '<?xml version="1.0" encoding="utf-8"?>'#13#10 +
+    '<KeyFile>'#13#10#9'<Meta>'#13#10#9#9'<Version>2.0</Version>'#13#10#9'</Meta>'#13#10 +
+    #9'<Key>'#13#10#9#9'<Data Hash="' + BytesToHex(Hash) + '">' + Body + '</Data>'#13#10 +
+    #9'</Key>'#13#10'</KeyFile>'#13#10;
+  Result := TEncoding.UTF8.GetBytes(Xml);
+  WipeBytes(Key);
+  WipeBytes(Random32);
+end;
+
+procedure CreateKeyFile(const FileName: string; const AdditionalEntropy: TBytes);
+var
+  Data: TBytes;
+  F: TFileStream;
+begin
+  Data := CreateKeyFileBytes(AdditionalEntropy);
+  try
+    // fmCreate would truncate; refuse existing files instead
+    if FileExists(FileName) then
+      raise EKeyFileError.Create('The key file already exists and is not overwritten.');
+    F := TFileStream.Create(FileName, fmCreate or fmShareExclusive);
+    try
+      F.WriteBuffer(Data[0], Length(Data));
+    finally
+      F.Free;
+    end;
+  finally
+    WipeBytes(Data);
+  end;
+end;
+
+function PasswordQualityBits(const Password: string): Double;
+var
+  C: Char;
+  Lower, Upper, Digit, Special, Other: Boolean;
+  Pool: Integer;
+begin
+  if Password = '' then Exit(0);
+  Lower := False; Upper := False; Digit := False; Special := False; Other := False;
+  for C in Password do
+    if CharInSet(C, ['a'..'z']) then Lower := True
+    else if CharInSet(C, ['A'..'Z']) then Upper := True
+    else if CharInSet(C, ['0'..'9']) then Digit := True
+    else if Ord(C) < 128 then Special := True
+    else Other := True;
+  Pool := 0;
+  if Lower then Inc(Pool, 26);
+  if Upper then Inc(Pool, 26);
+  if Digit then Inc(Pool, 10);
+  if Special then Inc(Pool, 33);
+  if Other then Inc(Pool, 128);
+  Result := Length(Password) * Log2(Pool);
 end;
 
 function BuildCompositeKey(const Password: string; HasPassword: Boolean;

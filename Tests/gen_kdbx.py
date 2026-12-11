@@ -215,10 +215,25 @@ def dump_db(kp):
     return '\n'.join(sorted(lines)) + '\n'
 
 
+def verify_keytest(d):
+    """Opens the database written by KeyTest (changed master key, generated key file)."""
+    from pykeepass import PyKeePass
+    p = os.path.join(d, 'keytest', 'changed.kdbx')
+    if not os.path.exists(p):
+        print('SKIP keytest (run KeyTest.exe <dir> first)')
+        return 0
+    pw = open(p + '.pw', encoding='utf-8').read()
+    kp = PyKeePass(p, password=pw, keyfile=p + '.keyx')
+    ok = any(e.title == 'Rt' for e in kp.entries)
+    print('%s keytest/changed.kdbx (generated key file via pykeepass)' % ('OK  ' if ok else 'FAIL'))
+    return 0 if ok else 1
+
+
 def verify(d):
     from pykeepass import PyKeePass
+    bad = verify_keytest(d)
     wdir = os.path.join(d, 'written')
-    bad = n = 0
+    n = 0
     for fn in sorted(os.listdir(wdir)):
         if not fn.endswith('.kdbx'):
             continue
