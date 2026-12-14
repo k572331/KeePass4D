@@ -5,7 +5,8 @@ Status: **done** / **partial** / **open**.
 
 ## Done
 
-* KDBX 3.x / 4.x read, KDBX 4.1 write (AES, ChaCha20; AES-KDF, Argon2d, Argon2id; GZip)
+* KDBX 3.x / 4.x read, KDBX 3.1 / 4.0 / 4.1 write (version kept on save; AES, ChaCha20; AES-KDF, Argon2d, Argon2id; GZip)
+* Round trip of unknown Meta/Root/Group/Entry XML elements, group tags, previous parent group, quality check, public custom data and black Meta colour
 * Composite key: password + key file (XML v1/v2, raw32, hex64, any file)
 * Key file generation, change master key
 * Data model: groups, entries, history, custom fields, attachments, recycle bin, custom icons, deleted objects
@@ -17,8 +18,6 @@ Status: **done** / **partial** / **open**.
 
 | Feature | Status |
 |---|---|
-| Preserve unknown Meta/XML elements, group tags, previous parent group, black Meta colour on save | open |
-| Keep KDBX version on save (currently always upgraded to 4.1) | open |
 | Undo / redo of edits | open |
 | Auto-lock on inactivity / minimise / session lock | partial (implemented, UI not interactively tested; no lock on idle of other apps, no "exit instead of lock" options) |
 | Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |

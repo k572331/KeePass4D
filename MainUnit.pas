@@ -728,8 +728,11 @@ begin
 end;
 
 function TMainForm.SaveTo(const FileName: string): Boolean;
+var
+  WasUpgraded: Boolean;
 begin
   Result := False;
+  WasUpgraded := FKdbx.VersionUpgraded;
   Screen.Cursor := crHourGlass;
   try
     try
@@ -744,6 +747,9 @@ begin
   finally
     Screen.Cursor := crDefault;
   end;
+  if FKdbx.VersionUpgraded and not WasUpgraded then
+    MessageDlg('The database was saved in KDBX 4.1 format (the loaded file used the older KDBX 3 format with ' +
+      'ChaCha20 or Argon2). Older KeePass versions may not open it.', mtInformation, [mbOk], 0);
   FFileName := FileName;
   FDirty := False;
   UpdateUi;

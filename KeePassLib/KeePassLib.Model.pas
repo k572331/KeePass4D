@@ -125,6 +125,11 @@ type
     BackgroundColor: string;
     OverrideURL: string;
     Tags: string;
+    PreviousParentGroup: TPwUuid;
+    /// KDBX 4.1 QualityCheck as stored (empty = element absent).
+    QualityCheck: string;
+    /// Raw XML of unrecognised child elements, written back unchanged.
+    Unknown: TStringList;
     Times: TPwTimes;
     AutoType: TPwAutoType;
     Parent: TObject;
@@ -187,6 +192,10 @@ type
     EnableAutoType: string;
     EnableSearching: string;
     LastTopVisibleEntry: TPwUuid;
+    Tags: string;
+    PreviousParentGroup: TPwUuid;
+    /// Raw XML of unrecognised child elements, written back unchanged.
+    Unknown: TStringList;
     Parent: TPwGroup;
 
     constructor Create;
@@ -414,6 +423,8 @@ begin
   FBinaries := TList<TPwBinaryItem>.Create;
   FCustomData := TList<TPwCustomItem>.Create;
   FHistory := TObjectList<TPwEntry>.Create(True);
+  Unknown := TStringList.Create;
+  PreviousParentGroup := TPwUuid.Empty;
   Uuid := TPwUuid.Empty;
   CustomIconUuid := TPwUuid.Empty;
   AutoType.Enabled := True;
@@ -422,6 +433,7 @@ end;
 
 destructor TPwEntry.Destroy;
 begin
+  Unknown.Free;
   FHistory.Free;
   FCustomData.Free;
   FBinaries.Free;
@@ -587,6 +599,9 @@ begin
   Result := TPwEntry.Create;
   CopyEntryContent(Self, Result);
   Result.CustomData.AddRange(CustomData);
+  Result.PreviousParentGroup := PreviousParentGroup;
+  Result.QualityCheck := QualityCheck;
+  Result.Unknown.AddStrings(Unknown);
   Result.Uuid := Uuid;
   Result.Times := Times;
   Result.Parent := Parent;
@@ -743,6 +758,7 @@ begin
   Result := (Old <> nil) and (Old <> Self);
   if not Result then
     Exit;
+  E.PreviousParentGroup := Old.Uuid;
   Old.Entries.Extract(E);
   FEntries.Add(E);
   E.Parent := Self;
@@ -757,6 +773,7 @@ begin
   Result := (Old <> nil) and (Old <> Self) and (G <> Self) and not IsDescendantOf(G);
   if not Result then
     Exit;
+  G.PreviousParentGroup := Old.Uuid;
   Old.Groups.Extract(G);
   FGroups.Add(G);
   G.Parent := Self;
@@ -771,6 +788,8 @@ begin
   FGroups := TObjectList<TPwGroup>.Create(True);
   FEntries := TObjectList<TPwEntry>.Create(True);
   FCustomData := TList<TPwCustomItem>.Create;
+  Unknown := TStringList.Create;
+  PreviousParentGroup := TPwUuid.Empty;
   Uuid := TPwUuid.Empty;
   CustomIconUuid := TPwUuid.Empty;
   LastTopVisibleEntry := TPwUuid.Empty;
@@ -781,6 +800,7 @@ end;
 
 destructor TPwGroup.Destroy;
 begin
+  Unknown.Free;
   FCustomData.Free;
   FEntries.Free;
   FGroups.Free;

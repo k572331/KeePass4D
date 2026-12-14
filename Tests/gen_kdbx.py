@@ -38,7 +38,33 @@ def expected(path):
         f.write('\n'.join(sorted(lines)) + '\n')
 
 
-def make_v4(path, kdf, cipher, keyfile=None, password=PW):
+PPG = bytes(range(16))
+
+
+def add_extras_v4(kp):
+    """Elements KeePass4D does not model: they must survive a load/save round trip."""
+    from lxml import etree
+    top = kp.tree.getroot() if hasattr(kp.tree, 'getroot') else kp.tree
+    meta = top.find('Meta')
+    x = etree.SubElement(meta, 'X-MetaExtra', Attr='1')
+    etree.SubElement(x, 'Sub').text = 'val'
+    color = meta.find('Color')
+    if color is None:
+        color = etree.SubElement(meta, 'Color')
+    color.text = '#000000'
+    etree.SubElement(top.find('Root'), 'X-RootExtra').text = 'r'
+    etree.SubElement(top, 'X-FileExtra').text = 'f'
+    g = kp.find_groups(name='Internet', first=True)._element
+    etree.SubElement(g, 'Tags').text = 'gt1;gt2'
+    etree.SubElement(g, 'PreviousParentGroup').text = base64.b64encode(PPG).decode()
+    etree.SubElement(g, 'X-GroupExtra').text = 'g'
+    e = kp.find_entries(title='Title1', first=True)._element
+    etree.SubElement(e, 'QualityCheck').text = 'False'
+    etree.SubElement(e, 'PreviousParentGroup').text = base64.b64encode(PPG).decode()
+    etree.SubElement(e, 'X-EntryExtra', A='b').text = 'e'
+
+
+def make_v4(path, kdf, cipher, keyfile=None, password=PW, extras=False):
     kp = create_database(path, password=password or None, keyfile=keyfile)
     kdb = kp.kdbx.header.value.dynamic_header
     d = kdb.kdf_parameters.data.dict
@@ -64,6 +90,8 @@ def make_v4(path, kdf, cipher, keyfile=None, password=PW):
         for n, data in bins:
             bid = kp.add_binary(data, compressed=False, protected=(n == 'a.bin'))
             e.add_attachment(bid, n)
+    if extras:
+        add_extras_v4(kp)
     kp.save()
     expected(path + '.expected')
 
@@ -78,7 +106,7 @@ def hashed_blocks(data):
     return out + struct.pack('<I', idx) + b'\0' * 32 + struct.pack('<i', 0)
 
 
-def make_v3(path, keydata=None, password=PW):
+def make_v3(path, keydata=None, password=PW, extras=False):
     rounds = 2000
     master_seed, tseed, iv = os.urandom(32), os.urandom(32), os.urandom(16)
     psk, start = os.urandom(32), os.urandom(32)
@@ -100,14 +128,15 @@ def make_v3(path, keydata=None, password=PW):
             '<MemoryProtection><ProtectTitle>False</ProtectTitle><ProtectUserName>False</ProtectUserName>'
             '<ProtectPassword>True</ProtectPassword><ProtectURL>False</ProtectURL>'
             '<ProtectNotes>False</ProtectNotes></MemoryProtection><HistoryMaxItems>10</HistoryMaxItems>'
-            '<HistoryMaxSize>6291456</HistoryMaxSize><Binaries>' % (T, T))
+            '<HistoryMaxSize>6291456</HistoryMaxSize>%s<Binaries>' % (
+                T, T, '<Color>#000000</Color><X-MetaExtra Attr="1"><Sub>val</Sub></X-MetaExtra>' if extras else ''))
     # Meta binaries are protected values too: they come first in document order
+    # pykeepass cannot decrypt protected Meta binaries (it only unprotects <Value>), so they are stored unprotected
     for i, d in enumerate(pool):
-        meta += '<Binary ID="%d" Compressed="True" Protected="True">%s</Binary>' % (
-            i, b64(sal.encrypt(gzip.compress(d))))
+        meta += '<Binary ID="%d" Compressed="True">%s</Binary>' % (i, b64(gzip.compress(d)))
     meta += '</Binaries></Meta>'
 
-    def entry(t, u, p, url, notes, cf, bins):
+    def entry(t, u, p, url, notes, cf, bins, extra=False):
         x = '<Entry><UUID>%s</UUID><IconID>0</IconID>%s' % (b64(uuid.uuid4().bytes), times)
         for k, v, pr in [('Title', t, 0), ('UserName', u, 0), ('Password', p, 1), ('URL', url, 0), ('Notes', notes, 0)] \
                 + [(k, v, int(k == 'Secret')) for k, v in cf.items()]:
@@ -115,13 +144,19 @@ def make_v3(path, keydata=None, password=PW):
             x += '<String><Key>%s</Key>%s</String>' % (k, val)
         for n, d in bins:
             x += '<Binary><Key>%s</Key><Value Ref="%d"/></Binary>' % (n, pool.index(d))
+        if extra:
+            x += ('<QualityCheck>False</QualityCheck><PreviousParentGroup>%s</PreviousParentGroup>'
+                  '<X-EntryExtra A="b">e</X-EntryExtra>' % b64(PPG))
+        if extra == 'last':
+            # last protected value in document order, so pykeepass (which ignores it) stays in sync
+            x += '<X-Prot Protected="True">%s</X-Prot>' % prot('topsecret')
         return x
 
     groups = {}
 
     def render(e):
         g, t, u, p, url, notes, cf, bins, hist = e
-        x = entry(t, u, p, url, notes, cf, bins)
+        x = entry(t, u, p, url, notes, cf, bins, extras and (t == 'Title1' or (t == 'Nested' and 'last')))
         if hist:
             x += '<History>' + ''.join(entry(t, u, h, url, notes, cf, bins) + '</Entry>' for h in hist) + '</History>'
         return x + '</Entry>'
@@ -129,6 +164,9 @@ def make_v3(path, keydata=None, password=PW):
     def group(path):
         name = path.rpartition('/')[2] or 'Root'
         x = '<Group><UUID>%s</UUID><Name>%s</Name><IconID>0</IconID>%s' % (b64(uuid.uuid4().bytes), name, times)
+        if extras and path == 'Internet':
+            x += ('<Tags>gt1;gt2</Tags><PreviousParentGroup>%s</PreviousParentGroup>'
+                  '<X-GroupExtra>g</X-GroupExtra>' % b64(PPG))
         # the Salsa20 stream is order dependent: render entries exactly once, in document order
         for e in ENTRIES:
             if e[0] == path:
@@ -140,7 +178,9 @@ def make_v3(path, keydata=None, password=PW):
 
     xml = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?><KeePassFile>' + meta + '<Root>' + group('')
            + '<DeletedObjects><DeletedObject><UUID>%s</UUID><DeletionTime>%s</DeletionTime></DeletedObject>'
-             '</DeletedObjects></Root></KeePassFile>' % (b64(uuid.uuid4().bytes), T))
+             '</DeletedObjects>%s</Root>%s</KeePassFile>' % (
+                 b64(uuid.uuid4().bytes), T, '<X-RootExtra>r</X-RootExtra>' if extras else '',
+                 '<X-FileExtra>f</X-FileExtra>' if extras else ''))
 
     comp = (hashlib.sha256(password.encode('utf-8')).digest() if password else b'') + (keydata or b'')
     ck = hashlib.sha256(comp).digest()
@@ -247,8 +287,17 @@ def verify(d):
             kf = open(p + '.key', encoding='utf-8').read().strip() or None
         n += 1
         try:
-            got = dump_db(PyKeePass(p, password=pw, keyfile=kf))
+            kpw = PyKeePass(p, password=pw, keyfile=kf)
+            got = dump_db(kpw)
             ok = got == open(p + '.expected', encoding='utf-8').read()
+            if ok and 'extras' in fn:
+                from lxml import etree
+                xml = etree.tostring(kpw.tree).decode()
+                ok = all(t in xml for t in ('X-MetaExtra', 'X-RootExtra', 'X-FileExtra', 'X-GroupExtra',
+                                            'X-EntryExtra', 'gt1;gt2', 'PreviousParentGroup',
+                                            '<QualityCheck>False', '#000000'))
+                if not ok:
+                    got = 'extras missing in XML:\n' + xml
         except Exception as ex:
             got, ok = 'ERR %r' % ex, False
         print('%s %s' % ('OK  ' if ok else 'FAIL', fn))
@@ -266,6 +315,8 @@ if __name__ == '__main__':
     make_v4(os.path.join(out, 'v4_argon2d_aes.kdbx'), 'argon2d', 'aes')
     make_v4(os.path.join(out, 'v4_argon2id_chacha.kdbx'), 'argon2id', 'chacha20')
     make_v3(os.path.join(out, 'v3_aeskdf.kdbx'))
+    make_v3(os.path.join(out, 'extras_v3.kdbx'), extras=True)
+    make_v4(os.path.join(out, 'extras_v4.kdbx'), 'argon2d', 'aes', extras=True)
     with open(os.path.join(out, 'password.txt'), 'w', encoding='utf-8', newline='') as f:
         f.write(PW)
     # key file variants: password+keyfile and keyfile only (KDBX 4 via pykeepass, KDBX 3 via own writer)

@@ -27,6 +27,11 @@ begin
   Result := Copy(H.HashAsString, 1, 8);
 end;
 
+function HashText(const S: string): string;
+begin
+  Result := HashBytes(TEncoding.UTF8.GetBytes(S));
+end;
+
 function IsStd(const K: string): Boolean;
 begin
   Result := (K = 'Title') or (K = 'UserName') or (K = 'Password') or (K = 'URL') or (K = 'Notes');
@@ -132,6 +137,8 @@ begin
     E.AutoType.DataTransferObfuscation, E.AutoType.DefaultSequence]));
   for A in E.AutoType.Associations do
     Lines.Add(Format('EW|%s|%s|%s', [E.Uuid.ToHex, A.Window, A.KeystrokeSequence]));
+  Lines.Add(Format('EX|%s|%s|%s|%s', [E.Uuid.ToHex, E.PreviousParentGroup.ToHex, E.QualityCheck,
+    HashText(E.Unknown.Text)]));
   for H in E.History do
   begin
     Lines.Add(Format('EH|%s|%s', [E.Uuid.ToHex, TimesStr(H.Times)]));
@@ -154,6 +161,8 @@ begin
     G.DefaultAutoTypeSequence, G.EnableAutoType, G.EnableSearching, G.LastTopVisibleEntry.ToHex]));
   for C in G.CustomData do
     Lines.Add(Format('GC|%s|%s|%s', [G.Uuid.ToHex, C.Key, C.Value]));
+  Lines.Add(Format('GX|%s|%s|%s|%s', [G.Uuid.ToHex, G.Tags, G.PreviousParentGroup.ToHex,
+    HashText(G.Unknown.Text)]));
   for E in G.Entries do
     FullEntry(E, Path, Lines);
   for Sub in G.Groups do
@@ -179,6 +188,8 @@ begin
       GUIDToString(K.LastSelectedGroup), K.Color]));
     for P in K.CustomData do
       Lines.Add('MC|' + P.Key + '|' + P.Value);
+    Lines.Add('MX|' + HashText(K.UnknownMeta.Text) + '|' + HashText(K.UnknownRoot.Text) + '|' +
+      HashText(K.UnknownFile.Text));
     for D in K.Database.DeletedObjects do
       Lines.Add('D|' + D.Uuid.ToHex + '|' + TimeStr(D.DeletionTime));
     for I in K.Database.CustomIcons do
@@ -277,6 +288,78 @@ begin
   end;
 end;
 
+// Unknown elements, group tags, previous parent group, black colour survive a save.
+procedure ExtrasTests(const Dir: string; var Failed: Integer);
+var
+  K: TKdbxFile;
+  Fn, Out_, Tag, Pw_: string;
+  V: Integer;
+  G: TPwGroup;
+  E: TPwEntry;
+
+  procedure Verify(X: TKdbxFile; const What: string);
+  begin
+    G := X.Database.RootGroup.Groups[0];
+    E := G.Entries[0];
+    Check(Failed, X.UnknownMeta.Text.Contains('X-MetaExtra') and X.UnknownRoot.Text.Contains('X-RootExtra') and
+      X.UnknownFile.Text.Contains('X-FileExtra'), What + ': unknown Meta/Root/file elements kept');
+    Check(Failed, (G.Tags = 'gt1;gt2') and not G.PreviousParentGroup.IsEmpty and
+      G.Unknown.Text.Contains('X-GroupExtra'), What + ': group tags, previous parent, unknown kept');
+    Check(Failed, (E.QualityCheck = 'False') and not E.PreviousParentGroup.IsEmpty and
+      E.Unknown.Text.Contains('X-EntryExtra'), What + ': entry quality check, previous parent, unknown kept');
+    if X.Version shr 16 = 3 then
+      Check(Failed, G.Groups[0].Entries[0].Unknown.Text.Contains('dG9wc2VjcmV0'),
+        What + ': protected unknown element re-encrypted and kept');
+  end;
+
+begin
+  Pw_ := TFile.ReadAllText(TPath.Combine(Dir, 'password.txt'), TEncoding.UTF8);
+  for V := 3 to 4 do
+  begin
+    Fn := TPath.Combine(Dir, Format('extras_v%d.kdbx', [V]));
+    if not TFile.Exists(Fn) then
+      Continue;
+    Tag := Format('extras_v%d', [V]);
+    K := TKdbxFile.Create;
+    try
+      K.LoadFromFile(TFile.ReadAllText(TPath.Combine(Dir, 'password.txt'), TEncoding.UTF8), Fn);
+      Verify(K, Tag + ' loaded');
+      Out_ := TPath.Combine(TPath.Combine(Dir, 'written'), 'again_' + ExtractFileName(Fn));
+      K.SaveToFile(Pw_, Out_);
+      TFile.Copy(Fn + '.expected', Out_ + '.expected', True);
+      K.LoadFromFile(Pw_, Out_);
+      Verify(K, Tag + ' saved');
+      Check(Failed, (K.Version shr 16 = V) and not K.VersionUpgraded, Tag + ': KDBX version kept');
+    finally
+      K.Free;
+    end;
+  end;
+end;
+
+// Recycle bin remembers the previous parent group; v3 with Argon2 is upgraded to 4.1.
+procedure UpgradeTests(const Dir: string; var Failed: Integer);
+var
+  K: TKdbxFile;
+  Fn, Pw: string;
+begin
+  Fn := TPath.Combine(Dir, 'v3_aeskdf.kdbx');
+  if not TFile.Exists(Fn) then
+    Exit;
+  Pw := TFile.ReadAllText(TPath.Combine(Dir, 'password.txt'), TEncoding.UTF8);
+  K := TKdbxFile.Create;
+  try
+    K.LoadFromFile(Pw, Fn);
+    K.UseArgon2 := True;
+    K.SaveToFile(Pw, TPath.Combine(Dir, 'upgraded_v3.kdbx.out'));
+    Check(Failed, (K.Version = $00040001) and K.VersionUpgraded, 'v3 + Argon2 is written as 4.1 (upgrade reported)');
+    K.LoadFromFile(Pw, Fn);
+    K.SaveToFile(Pw, TPath.Combine(Dir, 'kept_v3.kdbx.out'));
+    Check(Failed, (K.Version = $00030001) and not K.VersionUpgraded, 'v3 stays 3.1');
+  finally
+    K.Free;
+  end;
+end;
+
 // Regression: saving over an existing file used to fail with OS error 183.
 procedure SaveOverwriteTests(var Failed: Integer);
 var
@@ -333,7 +416,7 @@ end;
 var
   Dir, Pw, FilePw, Key, F, Want, Got: string;
   K, K2: TKdbxFile;
-  Failed, Vr: Integer;
+  Failed, Vr, OrigMajor: Integer;
   Before, OutF, OutDir: string;
 begin
   Failed := 0;
@@ -371,6 +454,7 @@ begin
         try
           K.LoadFromFile(FilePw, F, True, Key);
           Before := FullDump(K);
+          OrigMajor := K.Version shr 16;
           OutDir := TPath.Combine(Dir, 'written');
           TDirectory.CreateDirectory(OutDir);
           for Vr := 0 to 2 do
@@ -390,7 +474,8 @@ begin
             K2 := TKdbxFile.Create;
             try
               K2.LoadFromFile(FilePw, OutF, True, Key);
-              if (K2.Version shr 16 <> 4) or (FullDump(K2) <> Before) then
+              if (K2.Version shr 16 <> (if Vr = 0 then OrigMajor else 4)) or
+                 (K.VersionUpgraded <> ((OrigMajor = 3) and (Vr > 0))) or (FullDump(K2) <> Before) then
               begin
                 Inc(Failed);
                 Writeln('DIFF round trip Vr ', Vr, ' of ', ExtractFileName(F));
@@ -456,6 +541,8 @@ begin
   end;
   try
     EditTests(Dir, Failed);
+    ExtrasTests(Dir, Failed);
+    UpgradeTests(Dir, Failed);
     SaveOverwriteTests(Failed);
   except
     on E: Exception do

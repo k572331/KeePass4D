@@ -73,6 +73,12 @@ type
     FLastSelectedGroup: TGUID;
     FLastTopVisibleGroup: TGUID;
     FCustomData: TDictionary<string, string>;
+    FUnknownMeta: TStringList;
+    FUnknownRoot: TStringList;
+    FUnknownFile: TStringList;
+    FPublicCustomData: TBytes;
+    FColorSet: Boolean;
+    FLoadedVersion: UInt32;
     FIsOpen: Boolean;
     function GetGenerator: string;
     procedure SetGenerator(const Value: string);
@@ -149,6 +155,9 @@ type
     property TMemoryProtection: TMemoryProtection read GetMemoryProtection write SetMemoryProtection;
     property Database: TPwDatabase read FDatabase;
     property Version: UInt32 read FVersion;
+    /// True if the last save had to write a newer KDBX version than the one that was
+    /// loaded (e.g. KDBX 3 with Argon2/ChaCha20 selected is written as 4.1).
+    function VersionUpgraded: Boolean;
     property RecycleBinEnabled: Boolean read GetRecycleBinEnabled write SetRecycleBinEnabled;
     property RecycleBinUUID: TGUID read GetRecycleBinUUID write SetRecycleBinUUID;
     property RecycleBinChanged: TDateTime read GetRecycleBinChanged;
@@ -159,7 +168,10 @@ type
     property LastSelectedGroup: TGUID read GetLastSelectedGroup write SetLastSelectedGroup;
     property LastTopVisibleGroup: TGUID read GetLastTopVisibleGroup write SetLastTopVisibleGroup;
     property CustomData: TDictionary<string, string> read GetCustomData;
-
+    /// Raw XML of unrecognised Meta / Root / KeePassFile children (kept on save).
+    property UnknownMeta: TStringList read FUnknownMeta;
+    property UnknownRoot: TStringList read FUnknownRoot;
+    property UnknownFile: TStringList read FUnknownFile;
     property IsOpen: Boolean read GetIsOpen;
     /// Output settings used by SaveToStream (set from the loaded file).
     property UseChaCha20: Boolean read GetUseChaCha20 write SetUseChaCha20;
@@ -171,9 +183,11 @@ type
     procedure LoadFromStream(const APassword: string; Stream: TStream; AOwnsStream: Boolean = True; const AKeyFile: string = '');
     procedure LoadFromFile(const APassword: string; const FileName: string; AOwnStream: Boolean = True; const AKeyFile: string = '');
     procedure Close;
-    /// Writes the database as KDBX 4.1 with freshly generated seeds, IV and
-    /// KDF salt. Cipher, compression and KDF settings of the loaded file are kept
-    /// (defaults for new databases: AES-256, GZip, Argon2d). A KDBX 3 file is upgraded.
+    /// Writes the database with freshly generated seeds, IV and KDF salt. The KDBX
+    /// version of the loaded file is kept (3.x -> 3.1, 4.0 -> 4.0, 4.1 -> 4.1; new
+    /// databases: 4.1). Cipher, compression and KDF settings are kept too (defaults for
+    /// new databases: AES-256, GZip, Argon2d). KDBX 3 cannot store Argon2 or ChaCha20;
+    /// if either is selected the file is written as 4.1 (see VersionUpgraded).
     procedure SaveToStream(const APassword: string; Stream: TStream; const AKeyFile: string = '');
     procedure SaveToFile(const APassword: string; const FileName: string; const AKeyFile: string = '');
     function GetSHA256(const Data: TBytes): TBytes;
@@ -226,6 +240,7 @@ const
 	kfStreamStartBytes = 9;
 	kfInnerRandomStreamID = 10;
 	kfKdfParameters = 11;
+	kfPublicCustomData = 12;
 
 type
   TAes256KeyBlob = record
@@ -339,7 +354,7 @@ begin
     C := Node.ChildNodes[I];
     if C.NodeType <> ntElement then
       Continue;
-    if ((C.NodeName = 'Value') or (C.NodeName = 'Binary')) and IsTrueAttr(C, 'Protected') then
+    if IsTrueAttr(C, 'Protected') then
     begin
       B := DecodeBase64(NodeStr(C));
       if Length(B) > 0 then
@@ -478,7 +493,13 @@ begin
       end;
     end
     else if Name = 'CustomData' then
-      ParseCustomItems(C, E.CustomData);
+      ParseCustomItems(C, E.CustomData)
+    else if Name = 'PreviousParentGroup' then
+      E.PreviousParentGroup := TPwUuid.FromBase64(NodeStr(C))
+    else if Name = 'QualityCheck' then
+      E.QualityCheck := NodeStr(C)
+    else
+      E.Unknown.Add(C.XML);
   end;
 end;
 
@@ -517,6 +538,10 @@ begin
       G.EnableSearching := LowerCase(NodeStr(C))
     else if Name = 'LastTopVisibleEntry' then
       G.LastTopVisibleEntry := TPwUuid.FromBase64(NodeStr(C))
+    else if Name = 'Tags' then
+      G.Tags := NodeStr(C)
+    else if Name = 'PreviousParentGroup' then
+      G.PreviousParentGroup := TPwUuid.FromBase64(NodeStr(C))
     else if Name = 'CustomData' then
       ParseCustomItems(C, G.CustomData)
     else if Name = 'Group' then
@@ -525,7 +550,9 @@ begin
     begin
       E := G.AddEntry;
       ParseEntry(C, E, Pool);
-    end;
+    end
+    else
+      G.Unknown.Add(C.XML);
   end;
 end;
 
@@ -614,6 +641,14 @@ const
   UuidKdfArgon2d = 'EF636DDF8C29444B91F7A9A403E30A0C';
   UuidKdfArgon2id = '9E298B1956DB4773B23DFC3EC6F0A1E6';
   FileVersion4 = $00040000;
+  FileVersion3 = $00030000;
+  KnownMetaElements: array[0..26] of string = ('Generator', 'HeaderHash', 'SettingsChanged',
+    'DatabaseName', 'DatabaseNameChanged', 'DatabaseDescription', 'DatabaseDescriptionChanged',
+    'DefaultUserName', 'DefaultUserNameChanged', 'MaintenanceHistoryDays', 'Color',
+    'MasterKeyChanged', 'MasterKeyChangeRec', 'MasterKeyChangeForce', 'MemoryProtection',
+    'CustomIcons', 'RecycleBinEnabled', 'RecycleBinUUID', 'RecycleBinChanged',
+    'EntryTemplatesGroup', 'EntryTemplatesGroupChanged', 'HistoryMaxItems', 'HistoryMaxSize',
+    'LastSelectedGroup', 'LastTopVisibleGroup', 'Binaries', 'CustomData');
 
 { TKdbxFile }
 
@@ -686,6 +721,17 @@ begin
   FLastSelectedGroup := TGUID.Empty;
   FLastTopVisibleGroup := TGUID.Empty;
   FCustomData.Clear;
+  FUnknownMeta.Clear;
+  FUnknownRoot.Clear;
+  FUnknownFile.Clear;
+  FPublicCustomData := nil;
+  FColorSet := False;
+  FLoadedVersion := 0;
+end;
+
+function TKdbxFile.VersionUpgraded: Boolean;
+begin
+  Result := (FLoadedVersion <> 0) and ((FVersion shr 16) > (FLoadedVersion shr 16));
 end;
 
 constructor TKdbxFile.Create;
@@ -701,6 +747,9 @@ begin
   FDescription.OnChange := OnDescriptionChanged;
   FDatabase := TPwDatabase.Create;
   FCustomData := TDictionary<string, string>.Create;
+  FUnknownMeta := TStringList.Create;
+  FUnknownRoot := TStringList.Create;
+  FUnknownFile := TStringList.Create;
 
   DataStream := nil;
 end;
@@ -859,7 +908,10 @@ begin
     vColor := ChildText(Meta, 'Color');
     // To avoid exception when string is empty or in invalid format
     if IsWebColorString(vColor) then
+    begin
       FColor := WebColorStrToColor(vColor);
+      FColorSet := True;
+    end;
 
     FMasterKeyChanged := MetaTime('MasterKeyChanged', FMasterKeyChanged);
     FMasterKeyChangeRec := StrToInt64Def(ChildText(Meta, 'MasterKeyChangeRec'), -1);
@@ -917,6 +969,20 @@ begin
   Node := Root.ChildNodes.FindNode('Root');
   if Node = nil then
     raise EKdbxError.Create(SFailedToParseKeePassXml);
+
+  for I := 0 to Meta.ChildNodes.Count - 1 do
+  begin
+    C := Meta.ChildNodes[I];
+    if (C.NodeType = ntElement) and not MatchStr(C.NodeName, KnownMetaElements) then
+      FUnknownMeta.Add(C.XML);
+  end;
+  for I := 0 to Root.ChildNodes.Count - 1 do
+  begin
+    C := Root.ChildNodes[I];
+    if (C.NodeType = ntElement) and (C.NodeName <> 'Meta') and (C.NodeName <> 'Root') then
+      FUnknownFile.Add(C.XML);
+  end;
+
   for I := 0 to Node.ChildNodes.Count - 1 do
   begin
     C := Node.ChildNodes[I];
@@ -924,7 +990,9 @@ begin
       Continue;
     if C.NodeName = 'Group' then
       ParseGroup(C, FDatabase.RootGroup, FDatabase.Binaries)
-    else if C.NodeName = 'DeletedObjects' then
+    else if C.NodeName <> 'DeletedObjects' then
+      FUnknownRoot.Add(C.XML)
+    else
     begin
       var J: Integer;
       for J := 0 to C.ChildNodes.Count - 1 do
@@ -941,6 +1009,9 @@ end;
 destructor TKdbxFile.Destroy;
 begin
   FDescription.Free;
+  FUnknownMeta.Free;
+  FUnknownRoot.Free;
+  FUnknownFile.Free;
   FDatabase.Free;
   FCustomData.Free;
 
@@ -1313,6 +1384,8 @@ begin
       end;
       kfKdfParameters:
         FKdfParams := FieldData;
+      kfPublicCustomData:
+        FPublicCustomData := FieldData;
     else
       // Unknown or ignored (e.g. PublicCustomData) field
     end;
@@ -1367,11 +1440,13 @@ begin
   end;
 
   FHashOfHeader := SHA256(Copy(FFileData, 0, FHeaderEnd));
+  FLoadedVersion := FVersion;
 end;
 
 procedure TKdbxFile.SetColor(const Value: TColor);
 begin
   FColor := Value;
+  FColorSet := False;
 end;
 
 procedure TKdbxFile.SetDefaultUserName(const Value: string);
@@ -1700,6 +1775,7 @@ type
     procedure ElemGuid(const N: string; const G: TGUID);
     procedure WriteTimes(const T: TPwTimes);
     procedure WriteCustomItems(L: TList<TPwCustomItem>);
+    procedure WriteUnknown(L: TStrings);
     procedure WriteValue(const V: TProtectedValue; Force: Boolean);
     function PoolIndex(const V: TProtectedBinary): Integer;
     procedure WriteEntry(E: TPwEntry; IsHistory: Boolean);
@@ -1870,6 +1946,55 @@ begin
   CloseTag('CustomData');
 end;
 
+// Re-emits preserved unknown elements; protected values are encrypted again (document order).
+procedure TXmlOut.WriteUnknown(L: TStrings);
+  procedure Walk(N: IXMLNode);
+  var
+    I: Integer;
+    C: IXMLNode;
+    B: TBytes;
+  begin
+    for I := 0 to N.ChildNodes.Count - 1 do
+    begin
+      C := N.ChildNodes[I];
+      if C.NodeType <> ntElement then
+        Continue;
+      if IsTrueAttr(C, 'Protected') then
+      begin
+        B := DecodeBase64(NodeStr(C));
+        if Length(B) > 0 then
+        begin
+          FStream.XorBuffer(B);
+          C.Text := B64(B);
+        end;
+      end
+      else
+        Walk(C);
+    end;
+  end;
+var
+  S: string;
+  Doc: IXMLDocument;
+begin
+  for S in L do
+  begin
+    Doc := TXMLDocument.Create(nil);
+    Doc.LoadFromXML(S);
+    if IsTrueAttr(Doc.DocumentElement, 'Protected') then
+    begin
+      var B: TBytes := DecodeBase64(NodeStr(Doc.DocumentElement));
+      if Length(B) > 0 then
+      begin
+        FStream.XorBuffer(B);
+        Doc.DocumentElement.Text := B64(B);
+      end;
+    end
+    else
+      Walk(Doc.DocumentElement);
+    FSB.Append(Doc.DocumentElement.XML).Append(#10);
+  end;
+end;
+
 // Protected values are encrypted here, so the inner stream order equals document order.
 procedure TXmlOut.WriteValue(const V: TProtectedValue; Force: Boolean);
 var
@@ -1926,6 +2051,10 @@ begin
   Elem('BackgroundColor', E.BackgroundColor);
   Elem('OverrideURL', E.OverrideURL);
   Elem('Tags', E.Tags);
+  if not E.PreviousParentGroup.IsEmpty then
+    ElemUuid('PreviousParentGroup', E.PreviousParentGroup);
+  if E.QualityCheck <> '' then
+    Elem('QualityCheck', E.QualityCheck);
   WriteTimes(E.Times);
   for S in E.Strings do
   begin
@@ -1960,6 +2089,7 @@ begin
   end;
   CloseTag('AutoType');
   WriteCustomItems(E.CustomData);
+  WriteUnknown(E.Unknown);
   if (not IsHistory) and (E.History.Count > 0) then
   begin
     Open('History');
@@ -1979,6 +2109,10 @@ begin
   ElemUuid('UUID', G.Uuid);
   Elem('Name', G.Name);
   Elem('Notes', G.Notes);
+  if G.Tags <> '' then
+    Elem('Tags', G.Tags);
+  if not G.PreviousParentGroup.IsEmpty then
+    ElemUuid('PreviousParentGroup', G.PreviousParentGroup);
   ElemInt('IconID', G.IconID);
   if not G.CustomIconUuid.IsEmpty then
     ElemUuid('CustomIconUUID', G.CustomIconUuid);
@@ -1989,6 +2123,7 @@ begin
   Elem('EnableSearching', IfThen(G.EnableSearching = '', 'null', G.EnableSearching));
   ElemUuid('LastTopVisibleEntry', G.LastTopVisibleEntry);
   WriteCustomItems(G.CustomData);
+  WriteUnknown(G.Unknown);
   for E in G.Entries do
     WriteEntry(E, False);
   for Sub in G.Groups do
@@ -2005,13 +2140,38 @@ var
   R, G, B: Integer;
   ColorStr: string;
   Desc: string;
+  BinData: TBytes;
+  I: Integer;
+
+  procedure Collect(G: TPwGroup);
+  var
+    E, H: TPwEntry;
+    B: TPwBinaryItem;
+    S: TPwGroup;
+  begin
+    for E in G.Entries do
+    begin
+      for B in E.Binaries do
+        O.PoolIndex(B.Value);
+      for H in E.History do
+        for B in H.Binaries do
+          O.PoolIndex(B.Value);
+    end;
+    for S in G.Groups do
+      Collect(S);
+  end;
+
 begin
   O := TXmlOut.Create(Inner, Pool, FMemoryProtection);
   try
+    if FVersion < FileVersion4 then
+      Collect(FDatabase.RootGroup);
     O.Raw('<?xml version="1.0" encoding="utf-8" standalone="yes"?>'#10);
     O.Open('KeePassFile');
     O.Open('Meta');
     O.Elem('Generator', IfThen(FGenerator = '', 'KeePass4D', FGenerator));
+    if FVersion < FileVersion4 then
+      O.Elem('HeaderHash', O.B64(FHashOfHeader));
     O.ElemTime('SettingsChanged', TTimeZone.Local.ToUniversalTime(Now));
     O.Elem('DatabaseName', FName);
     O.ElemTime('DatabaseNameChanged', FNameChanged);
@@ -2023,7 +2183,7 @@ begin
     O.Elem('DefaultUserName', FDefaultUserName);
     O.ElemTime('DefaultUserNameChanged', FDefaultUsernameChanged);
     O.ElemInt('MaintenanceHistoryDays', FMaintenanceHistoryDays);
-    if FColor = 0 then
+    if (FColor = 0) and not FColorSet then
       ColorStr := ''
     else
     begin
@@ -2068,6 +2228,25 @@ begin
     O.ElemInt('HistoryMaxSize', FHistoryMaxSize);
     O.ElemGuid('LastSelectedGroup', FLastSelectedGroup);
     O.ElemGuid('LastTopVisibleGroup', FLastTopVisibleGroup);
+    if FVersion < FileVersion4 then
+    begin
+      // KDBX 3 keeps the binary pool in Meta/Binaries.
+      O.Open('Binaries');
+      for I := 0 to Pool.Count - 1 do
+      begin
+        BinData := Pool[I].GetBytes;
+        if FCompressionAlgorithm = TPwCompressionAlgorithm.GZip then
+          BinData := GzipBytes(BinData);
+        if Pool[I].IsProtected and (Length(BinData) > 0) then
+          Inner.XorBuffer(BinData);
+        O.Raw('<Binary ID="' + IntToStr(I) + '"' +
+          IfThen(FCompressionAlgorithm = TPwCompressionAlgorithm.GZip, ' Compressed="True"', '') +
+          IfThen(Pool[I].IsProtected, ' Protected="True"', '') + '>' + O.B64(BinData) +
+          '</Binary>'#10);
+      end;
+      O.CloseTag('Binaries');
+    end;
+    O.WriteUnknown(FUnknownMeta);
     if FCustomData.Count > 0 then
     begin
       O.Open('CustomData');
@@ -2093,7 +2272,9 @@ begin
       O.CloseTag('DeletedObject');
     end;
     O.CloseTag('DeletedObjects');
+    O.WriteUnknown(FUnknownRoot);
     O.CloseTag('Root');
+    O.WriteUnknown(FUnknownFile);
     O.CloseTag('KeePassFile');
     Result := O.Text;
   finally
@@ -2121,6 +2302,16 @@ procedure PutField(S: TStream; Id: Byte; const Data: TBytes);
 begin
   PutU8(S, Id);
   PutU32(S, Length(Data));
+  PutBytes(S, Data);
+end;
+
+procedure PutField3(S: TStream; Id: Byte; const Data: TBytes);
+var
+  W: Word;
+begin
+  PutU8(S, Id);
+  W := Length(Data);
+  S.WriteBuffer(W, 2);
   PutBytes(S, Data);
 end;
 
@@ -2165,7 +2356,9 @@ var
   Mem, Iter: UInt64;
   Pos, N, I: Integer;
   BlockIndex: UInt64;
-  Chacha: TChaCha20;
+  Chacha: TKeyStream;
+  V3: Boolean;
+  Want: UInt32;
 
   function BlockKey(Index: UInt64): TBytes;
   begin
@@ -2191,6 +2384,28 @@ begin
   if FKdfUuid.IsEmpty then
     FKdfUuid := TPwUuid.FromHex(UuidKdfArgon2d);
   KdfHex := FKdfUuid.ToHex;
+  Want := FVersion;
+  if Want = 0 then
+    Want := $00040001;
+  if (Want shr 16) < 4 then
+  begin
+    // KDBX 3 supports only AES-256 and the AES-KDF.
+    V3 := (CipherHex = UuidCipherAes) and (KdfHex = UuidKdfAes);
+    if V3 then
+      Want := $00030001
+    else
+      Want := $00040001;
+  end
+  else
+  begin
+    V3 := False;
+    if Want > $00040001 then
+      Want := $00040001;
+  end;
+  if V3 then
+    FTransformSeed := RandomBytes(32)
+  else
+  begin
   Buf := TBytesStream.Create;
   try
     PutU8(Buf, 0);
@@ -2233,15 +2448,28 @@ begin
   finally
     Buf.Free;
   end;
+  end;
 
-  FVersion := $00040001;
+  FVersion := Want;
   FMasterSeed := RandomBytes(32);
   if CipherHex = UuidCipherAes then
     FEncryptionIV := RandomBytes(16)
   else
     FEncryptionIV := RandomBytes(12);
-  FInnerRandomStreamID := 3;
-  FInnerStreamKey := RandomBytes(64);
+  if V3 then
+  begin
+    FInnerRandomStreamID := 2;
+    FInnerStreamKey := RandomBytes(32);
+    FProtectedStreamKey := Copy(FInnerStreamKey);
+    FStreamStartBytes := RandomBytes(32);
+    if FTransformRounds = 0 then
+      FTransformRounds := DefaultTransformRounds;
+  end
+  else
+  begin
+    FInnerRandomStreamID := 3;
+    FInnerStreamKey := RandomBytes(64);
+  end;
 
   // Outer header
   Buf := TBytesStream.Create;
@@ -2249,20 +2477,46 @@ begin
     PutU32(Buf, $9AA2D903);
     PutU32(Buf, $B54BFB67);
     PutU32(Buf, FVersion);
-    PutField(Buf, kfCipherID, FDataCipherUuid.ToBytes);
-    PutField(Buf, kfCompressionFlags, U32Bytes(Ord(FCompressionAlgorithm)));
-    PutField(Buf, kfMasterSeed, FMasterSeed);
-    PutField(Buf, kfKdfParameters, FKdfParams);
-    PutField(Buf, kfEncryptionIV, FEncryptionIV);
-    PutField(Buf, kfEndOfHeader, TBytes.Create(13, 10, 13, 10));
+    if V3 then
+    begin
+      // KDBX 3 header fields have 16-bit lengths.
+      PutField3(Buf, kfCipherID, FDataCipherUuid.ToBytes);
+      PutField3(Buf, kfCompressionFlags, U32Bytes(Ord(FCompressionAlgorithm)));
+      PutField3(Buf, kfMasterSeed, FMasterSeed);
+      PutField3(Buf, kfTransformSeed, FTransformSeed);
+      PutField3(Buf, kfTransformRounds, U64Bytes(FTransformRounds));
+      PutField3(Buf, kfEncryptionIV, FEncryptionIV);
+      PutField3(Buf, kfProtectedStreamKey, FProtectedStreamKey);
+      PutField3(Buf, kfStreamStartBytes, FStreamStartBytes);
+      PutField3(Buf, kfInnerRandomStreamID, U32Bytes(FInnerRandomStreamID));
+      PutField3(Buf, kfEndOfHeader, TBytes.Create(13, 10, 13, 10));
+    end
+    else
+    begin
+      PutField(Buf, kfCipherID, FDataCipherUuid.ToBytes);
+      PutField(Buf, kfCompressionFlags, U32Bytes(Ord(FCompressionAlgorithm)));
+      PutField(Buf, kfMasterSeed, FMasterSeed);
+      PutField(Buf, kfKdfParameters, FKdfParams);
+      PutField(Buf, kfEncryptionIV, FEncryptionIV);
+      if Length(FPublicCustomData) > 0 then
+        PutField(Buf, kfPublicCustomData, FPublicCustomData);
+      PutField(Buf, kfEndOfHeader, TBytes.Create(13, 10, 13, 10));
+    end;
     HeaderBytes := Copy(Buf.Bytes, 0, Buf.Size);
   finally
     Buf.Free;
   end;
   FHeaderEnd := Length(HeaderBytes);
+  FHashOfHeader := SHA256(HeaderBytes);
 
-  Hash := SHA512(FInnerStreamKey);
-  Chacha := TChaCha20.Create(Copy(Hash, 0, 32), Copy(Hash, 32, 12));
+  if V3 then
+    Chacha := TSalsa20.Create(SHA256(FInnerStreamKey),
+      TBytes.Create($E8, $30, $09, $4B, $97, $20, $5D, $2A))
+  else
+  begin
+    Hash := SHA512(FInnerStreamKey);
+    Chacha := TChaCha20.Create(Copy(Hash, 0, 32), Copy(Hash, 32, 12));
+  end;
   Pool := TList<TProtectedBinary>.Create;
   CompositeKey := nil;
   TransformedKey := nil;
@@ -2273,11 +2527,14 @@ begin
 
     Buf := TBytesStream.Create;
     try
-      PutField(Buf, 1, U32Bytes(FInnerRandomStreamID));
-      PutField(Buf, 2, FInnerStreamKey);
-      for I := 0 to Pool.Count - 1 do
-        PutField(Buf, 3, ConcatBytes(TBytes.Create(Ord(Pool[I].IsProtected)), Pool[I].GetBytes));
-      PutField(Buf, 0, nil);
+      if not V3 then
+      begin
+        PutField(Buf, 1, U32Bytes(FInnerRandomStreamID));
+        PutField(Buf, 2, FInnerStreamKey);
+        for I := 0 to Pool.Count - 1 do
+          PutField(Buf, 3, ConcatBytes(TBytes.Create(Ord(Pool[I].IsProtected)), Pool[I].GetBytes));
+        PutField(Buf, 0, nil);
+      end;
       PutBytes(Buf, XmlBytes);
       Payload := Copy(Buf.Bytes, 0, Buf.Size);
     finally
@@ -2289,6 +2546,41 @@ begin
     CompositeKey := GetCompositeKey(APassword, AKeyFile);
     TransformedKey := TransformKey(CompositeKey);
     MasterKey := GetMasterKey(FMasterSeed, TransformedKey);
+
+    if V3 then
+    begin
+      // Hashed block stream behind the stream start bytes, then AES-CBC.
+      Buf := TBytesStream.Create;
+      try
+        PutBytes(Buf, FStreamStartBytes);
+        Pos := 0;
+        BlockIndex := 0;
+        repeat
+          N := Length(Payload) - Pos;
+          if N > BlockSize then
+            N := BlockSize;
+          Block := Copy(Payload, Pos, N);
+          Inc(Pos, N);
+          PutU32(Buf, UInt32(BlockIndex));
+          if N = 0 then
+            PutBytes(Buf, TBytes.Create(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+          else
+            PutBytes(Buf, SHA256(Block));
+          PutU32(Buf, UInt32(N));
+          PutBytes(Buf, Block);
+          Inc(BlockIndex);
+        until N = 0;
+        Cipher := AesCbcEncrypt(MasterKey, FEncryptionIV, Copy(Buf.Bytes, 0, Buf.Size));
+      finally
+        Buf.Free;
+      end;
+      Stream.WriteBuffer(HeaderBytes[0], Length(HeaderBytes));
+      if Length(Cipher) > 0 then
+        Stream.WriteBuffer(Cipher[0], Length(Cipher));
+      Exit;
+    end;
+
     HmacKey := SHA512(ConcatBytes([FMasterSeed, TransformedKey, TBytes.Create(1)]));
 
     if CipherHex = UuidCipherAes then
@@ -2304,7 +2596,6 @@ begin
         end;
     end;
 
-    FHashOfHeader := SHA256(HeaderBytes);
     Buf := TBytesStream.Create;
     try
       PutBytes(Buf, HeaderBytes);
