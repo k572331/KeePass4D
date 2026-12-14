@@ -15,7 +15,9 @@ uses
   EditUnit in 'Forms\EditUnit.pas',
   KeePassLib.Search in 'KeePassLib\KeePassLib.Search.pas',
   KeePassLib.PwGen in 'KeePassLib\KeePassLib.PwGen.pas',
-  PwGenUnit in 'Forms\PwGenUnit.pas';
+  PwGenUnit in 'Forms\PwGenUnit.pas',
+  KeePassSettings in 'KeePassSettings.pas',
+  OptionsUnit in 'Forms\OptionsUnit.pas';
 
 {$R *.res}
 

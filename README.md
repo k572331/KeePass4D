@@ -21,14 +21,15 @@ reads and writes KDBX 3/4 databases and the UI covers basic database editing.
 - **Search:** Ctrl+F (Edit > Find) searches title, user name, URL, notes, custom fields, tags and optionally passwords (case-insensitive; quoted phrases, `-term` excludes), in all groups or the current group, optionally skipping the recycle bin; Esc clears the results (not interactively tested by the author of this change; logic covered by `SearchTest`)
 - **Password generator:** Tools > Password generator (Ctrl+G, copies to clipboard) and a Generate button in the entry editor; length, upper/lower/digits/special/space/brackets/minus/underscore, look-alike exclusion, custom characters, at least one character per selected set, Windows CSPRNG without modulo bias, entropy estimate (dialog not interactively tested; logic covered by `PwGenTest`)
 - **Context menus:** entry list (edit, duplicate, delete, move, copy user name/password, open URL, add) and group tree (add/edit/delete/move group, add entry); not interactively tested
-- **UI:** open dialog (password + key file), group tree, entry list, details with masked password and copy-to-clipboard (auto-cleared), attachments and history lists
+- **UI:** open dialog (password + key file), group tree, entry list, details with masked password and copy-to-clipboard (auto-cleared after a configurable time), attachments and history lists
+- **Auto-lock and options:** File > Lock workspace (Ctrl+L) and Tools > Options (Security tab): lock after N minutes of inactivity, on minimise and on Windows session lock (`WM_WTSSESSION_CHANGE`), clipboard clear time (0 = never). Locking closes the database in memory (key and data wiped, clipboard cleared) and asks for the master key again. Unsaved changes: manual lock asks Save/Discard/Cancel; automatic lock saves silently to the existing file, or - for a never-saved or unsaveable database - does not lock so no data is lost; open dialogs defer the lock. Settings are stored in `KeePass4D.ini` next to the EXE if it exists, otherwise in `%APPDATA%\KeePass4D\` (UI not interactively tested; settings logic covered by `SettingsTest`)
 
 ## Known limitations / open items
 
 - Writer always saves as KDBX 4.1 (v3 files are upgraded); unknown Meta/XML elements, group tags, previous parent group and a pure black Meta colour are not preserved; saving from the UI (File > Save / Save as) uses the password and key file entered at open/new, kept in memory only until the database is closed
 - No Windows user account key component
 - No ArcFour inner stream (legacy)
-- No drag and drop, undo, auto-lock, configurable clipboard timeout, regex/XPath search, pattern-based generator, TOTP, auto-type, import/export or plugins (roadmap in `TODO.md`)
+- No drag and drop, undo, regex/XPath search, pattern-based generator, TOTP, auto-type, import/export or plugins (roadmap in `TODO.md`)
 
 See `TODO.md` and `ChangeLog.md`.
 

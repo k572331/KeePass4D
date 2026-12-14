@@ -20,8 +20,8 @@ Status: **done** / **partial** / **open**.
 | Preserve unknown Meta/XML elements, group tags, previous parent group, black Meta colour on save | open |
 | Keep KDBX version on save (currently always upgraded to 4.1) | open |
 | Undo / redo of edits | open |
-| Auto-lock on inactivity / minimise / session lock | open |
-| Configurable clipboard timeout (currently fixed) | partial |
+| Auto-lock on inactivity / minimise / session lock | partial (implemented, UI not interactively tested; no lock on idle of other apps, no "exit instead of lock" options) |
+| Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |
 | Windows user account key component (DPAPI) | open |
 | Empty recycle bin, recycle bin options, create bin if missing in settings | partial |
 | Entry history UI: restore / delete history items | partial |

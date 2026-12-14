@@ -23,10 +23,14 @@ uses
   PasswordUnit, System.Actions, Vcl.ActnList, Vcl.ToolWin, Vcl.ActnMan,
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
-  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search;
+  System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search,
+  KeePassSettings;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
+  WM_KP_UNLOCKPROMPT = WM_APP + 1;
+  WM_KP_AUTOLOCK = WM_APP + 2;
+  WM_WTSSESSION_CHANGE = $02B1;
 
 type
   TMainForm = class(TForm)
@@ -41,6 +45,10 @@ type
     procedure ApplicationEventsHint(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
+  protected
+    procedure CreateWnd; override;
+    procedure DestroyWnd; override;
+    procedure WndProc(var Message: TMessage); override;
   private
     FKdbx: TKdbxFile;
     FFileName: string;
@@ -65,7 +73,23 @@ type
     FClipText: string;
     FSearchParams: TPwSearchParams;
     FAllGroups, FSkipBin, FSearchActive: Boolean;
-    FMiFind, FMiClearSearch: TMenuItem;
+    FMiFind, FMiClearSearch, FMiLock: TMenuItem;
+    FSettings: TAppSettings;
+    FLocked, FPromptUnlock, FUnlocking, FPendingLock, FSessionLocked, FWtsRegistered: Boolean;
+    FLockFile, FLockKeyFile: string;
+    FLastInput: UInt64;
+    FLockTimer: TTimer;
+    procedure LockClick(Sender: TObject);
+    procedure OptionsClick(Sender: TObject);
+    procedure LockTimerTick(Sender: TObject);
+    procedure AppMessage(var Msg: TMsg; var Handled: Boolean);
+    function LockWorkspace(Auto: Boolean): Boolean;
+    procedure UnlockWorkspace;
+    procedure RequestAutoLock;
+    procedure RequestUnlockPrompt;
+    procedure WMKpUnlockPrompt(var Message: TMessage); message WM_KP_UNLOCKPROMPT;
+    procedure WMKpAutoLock(var Message: TMessage); message WM_KP_AUTOLOCK;
+    procedure WMWtsSessionChange(var Message: TMessage); message WM_WTSSESSION_CHANGE;
     procedure FillEntryList(Items: TList<TPwEntry>);
     procedure RunSearch;
     procedure FindClick(Sender: TObject);
@@ -135,11 +159,17 @@ implementation
 {$R *.dfm}
 
 uses
-  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit;
+  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit, OptionsUnit;
 
 const
-  ClipboardClearSeconds = 15;
   MaskedText = '********';
+  WTS_SESSION_LOCK = 7;
+  WTS_SESSION_UNLOCK = 8;
+
+function KpWtsRegister(hWnd: HWND; Flags: DWORD): BOOL; stdcall;
+  external 'wtsapi32.dll' name 'WTSRegisterSessionNotification';
+function KpWtsUnregister(hWnd: HWND): BOOL; stdcall;
+  external 'wtsapi32.dll' name 'WTSUnRegisterSessionNotification';
 
 function FormatTime(T: TDateTime): string;
 begin
@@ -303,7 +333,7 @@ begin
 
   FClipTimer := TTimer.Create(Self);
   FClipTimer.Enabled := False;
-  FClipTimer.Interval := ClipboardClearSeconds * 1000;
+  FClipTimer.Interval := 15000;
   FClipTimer.OnTimer := ClipTimerTick;
 
   ClientWidth := 760;
@@ -505,8 +535,14 @@ begin
   Clipboard.AsText := Text;
   FClipText := Text;
   FClipTimer.Enabled := False;
-  FClipTimer.Enabled := True;
-  StatusBar.Panels[1].Text := Format('Copied; clipboard is cleared in %d s', [ClipboardClearSeconds]);
+  if FSettings.ClipboardClearSeconds > 0 then
+  begin
+    FClipTimer.Interval := FSettings.ClipboardClearSeconds * 1000;
+    FClipTimer.Enabled := True;
+    StatusBar.Panels[1].Text := Format('Copied; clipboard is cleared in %d s', [FSettings.ClipboardClearSeconds]);
+  end
+  else
+    StatusBar.Panels[1].Text := 'Copied; clipboard is not cleared automatically';
 end;
 
 procedure TMainForm.ClipTimerTick(Sender: TObject);
@@ -578,6 +614,8 @@ begin
   FMiSave := AddMenuItem(M, '&Save', SaveClick, ShortCut(Ord('S'), [ssCtrl]));
   FMiSaveAs := AddMenuItem(M, 'Save &as...', SaveAsClick, ShortCut(Ord('S'), [ssCtrl, ssShift]));
   FMiChangeKey := AddMenuItem(M, 'Change &master key...', ChangeKeyClick, ShortCut(Ord('M'), [ssCtrl, ssShift]));
+  AddMenuItem(M, '-', nil);
+  FMiLock := AddMenuItem(M, '&Lock workspace', LockClick, ShortCut(Ord('L'), [ssCtrl]));
   FMiClose := AddMenuItem(M, '&Close database', CloseClick);
   AddMenuItem(M, '-', nil);
   AddMenuItem(M, 'E&xit', ExitClick);
@@ -604,6 +642,8 @@ begin
   M.Caption := '&Tools';
   FMenu.Items.Add(M);
   AddMenuItem(M, '&Password generator...', GeneratorClick, ShortCut(Ord('G'), [ssCtrl]));
+  AddMenuItem(M, '-', nil);
+  AddMenuItem(M, '&Options...', OptionsClick);
   Menu := FMenu;
 end;
 
@@ -619,6 +659,8 @@ begin
   FMiSaveAs.Enabled := Open;
   FMiChangeKey.Enabled := Open;
   FMiClose.Enabled := Open;
+  FMiLock.Enabled := Open or FLocked;
+  FMiLock.Caption := IfThen(FLocked, '&Unlock workspace', '&Lock workspace');
   FMiFind.Enabled := Open;
   FMiClearSearch.Enabled := Open and FSearchActive;
   for M in FMiGroup do M.Enabled := Open;
@@ -632,6 +674,8 @@ begin
   if Open then
     Caption := Format('%s%s - %s', [IfThen(FDirty, '*', ''), DefaultApplicationTitle,
       IfThen(FFileName = '', '(new database)', TPath.GetFileNameWithoutExtension(FFileName))])
+  else if FLocked then
+    Caption := DefaultApplicationTitle + ' - locked'
   else
     Caption := DefaultApplicationTitle;
 end;
@@ -758,6 +802,7 @@ begin
   FPassword := Pw;
   FKeyFile := Kf;
   FFileName := '';
+  FLocked := False;
   FDirty := True;
   FillTree;
   UpdateUi;
@@ -1147,6 +1192,7 @@ begin
         end;
         Loaded := True;
         FFileName := FileOpen.Dialog.FileName;
+        FLocked := False;
         FPassword := Dlg.Password;
         FKeyFile := Dlg.KeyFile;
         FDirty := False;
@@ -1169,9 +1215,232 @@ begin
   end;
 end;
 
+procedure TMainForm.CreateWnd;
+begin
+  inherited;
+  FWtsRegistered := KpWtsRegister(Handle, 0);
+end;
+
+procedure TMainForm.DestroyWnd;
+begin
+  if FWtsRegistered then
+  begin
+    KpWtsUnregister(Handle);
+    FWtsRegistered := False;
+  end;
+  inherited;
+end;
+
+procedure TMainForm.WndProc(var Message: TMessage);
+begin
+  inherited;
+  if Message.Msg = WM_SIZE then
+  begin
+    if Message.WParam = SIZE_MINIMIZED then
+    begin
+      if FSettings.LockOnMinimize and FKdbx.IsOpen then RequestAutoLock;
+    end
+    else if FLocked and FPromptUnlock then
+      RequestUnlockPrompt;
+  end;
+end;
+
+procedure TMainForm.WMWtsSessionChange(var Message: TMessage);
+begin
+  case Message.WParam of
+    WTS_SESSION_LOCK:
+      begin
+        FSessionLocked := True;
+        if FSettings.LockOnSessionLock and FKdbx.IsOpen then RequestAutoLock;
+      end;
+    WTS_SESSION_UNLOCK:
+      begin
+        FSessionLocked := False;
+        if FLocked and FPromptUnlock then RequestUnlockPrompt;
+      end;
+  end;
+end;
+
+procedure TMainForm.RequestAutoLock;
+begin
+  PostMessage(Handle, WM_KP_AUTOLOCK, 0, 0);
+end;
+
+procedure TMainForm.RequestUnlockPrompt;
+begin
+  if not (FSessionLocked or IsIconic(Handle)) then
+    PostMessage(Handle, WM_KP_UNLOCKPROMPT, 0, 0);
+end;
+
+procedure TMainForm.WMKpAutoLock(var Message: TMessage);
+begin
+  LockWorkspace(True);
+end;
+
+procedure TMainForm.WMKpUnlockPrompt(var Message: TMessage);
+begin
+  if FLocked and FPromptUnlock and not (FSessionLocked or IsIconic(Handle)) then
+  begin
+    FPromptUnlock := False;
+    UnlockWorkspace;
+  end;
+end;
+
+procedure TMainForm.AppMessage(var Msg: TMsg; var Handled: Boolean);
+begin
+  case Msg.message of
+    WM_KEYDOWN, WM_SYSKEYDOWN, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEWHEEL, WM_MOUSEMOVE:
+      FLastInput := GetTickCount64;
+  end;
+end;
+
+procedure TMainForm.LockTimerTick(Sender: TObject);
+begin
+  if FLocked or FUnlocking or not FKdbx.IsOpen then Exit;
+  if FPendingLock or ((FSettings.AutoLockMinutes > 0) and
+    (GetTickCount64 - FLastInput >= UInt64(FSettings.AutoLockMinutes) * 60000)) then
+    LockWorkspace(True);
+end;
+
+// Locks like KeePass "Lock Workspace": the database is closed in memory (key and
+// data wiped); only file name and key file path are kept for unlocking.
+function TMainForm.LockWorkspace(Auto: Boolean): Boolean;
+begin
+  Result := False;
+  if FLocked or FUnlocking or not FKdbx.IsOpen then Exit;
+  // Open dialogs hold references into the database; lock once they are closed.
+  if Application.ModalLevel > 0 then
+  begin
+    FPendingLock := True;
+    Exit;
+  end;
+  if FDirty then
+  begin
+    if Auto then
+    begin
+      Result := False;
+      if FFileName <> '' then
+        try
+          FKdbx.SaveToFile(FPassword, FFileName, FKeyFile);
+          FDirty := False;
+        except
+          // keep the database open rather than lose changes
+        end;
+      if FDirty then
+      begin
+        FPendingLock := False;
+        FLastInput := GetTickCount64;
+        StatusBar.Panels[1].Text := 'Auto-lock skipped: unsaved changes could not be saved';
+        Exit;
+      end;
+    end
+    else if not ConfirmDiscard then
+      Exit;
+  end;
+  FPendingLock := False;
+  if FFileName = '' then
+  begin
+    // Never-saved database discarded by the user: nothing to unlock later.
+    CloseDatabase;
+    Exit(True);
+  end;
+  FLockFile := FFileName;
+  FLockKeyFile := FKeyFile;
+  if FClipText <> '' then ClipTimerTick(nil);
+  CloseDatabase;
+  FLocked := True;
+  FPromptUnlock := True;
+  UpdateUi;
+  StatusBar.Panels[1].Text := 'Workspace locked';
+  RequestUnlockPrompt;
+  Result := True;
+end;
+
+procedure TMainForm.UnlockWorkspace;
+var
+  Dlg: TPasswordForm;
+  Loaded: Boolean;
+begin
+  if not FLocked or FUnlocking then Exit;
+  FUnlocking := True;
+  Dlg := TPasswordForm.Create(Self);
+  try
+    Dlg.Caption := 'Unlock database - ' + TPath.GetFileName(FLockFile);
+    Dlg.edKeyFile.Text := FLockKeyFile;
+    Loaded := False;
+    repeat
+      if Dlg.ShowModal <> mrOk then Break;
+      Screen.Cursor := crHourGlass;
+      try
+        try
+          FKdbx.LoadFromFile(Dlg.Password, FLockFile, True, Dlg.KeyFile);
+          Loaded := True;
+        finally
+          Screen.Cursor := crDefault;
+        end;
+      except
+        on E: EKdbxPasswordError do
+          MessageDlg('The password and/or key file is incorrect!', mtError, [mbOk], 0);
+        on E: EKeyFileError do
+          MessageDlg('Key file error: ' + E.Message, mtError, [mbOk], 0);
+        on E: Exception do
+        begin
+          MessageDlg('Cannot open database: ' + E.Message, mtError, [mbOk], 0);
+          Break;
+        end;
+      end;
+      if not Loaded then Dlg.edPassword.Text := '';
+    until Loaded;
+    if Loaded then
+    begin
+      FFileName := FLockFile;
+      FPassword := Dlg.Password;
+      FKeyFile := Dlg.KeyFile;
+      FDirty := False;
+      FLocked := False;
+      FLastInput := GetTickCount64;
+      FillTree;
+      UpdateUi;
+      StatusBar.Panels[1].Text := '';
+    end;
+  finally
+    Dlg.edPassword.Text := '';
+    Dlg.Free;
+    FUnlocking := False;
+  end;
+end;
+
+procedure TMainForm.LockClick(Sender: TObject);
+begin
+  if FLocked then UnlockWorkspace else LockWorkspace(False);
+end;
+
+procedure TMainForm.OptionsClick(Sender: TObject);
+var
+  S: TAppSettings;
+begin
+  S := FSettings;
+  if not OptionsDialog(Self, S) then Exit;
+  FSettings := S;
+  try
+    FSettings.SaveToFile(SettingsFileName);
+  except
+    on E: Exception do
+      MessageDlg('Cannot save settings: ' + E.Message, mtError, [mbOk], 0);
+  end;
+  FLastInput := GetTickCount64;
+end;
+
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
   FKdbx := TKdbxFile.Create;
+  FSettings.LoadFromFile(SettingsFileName);
+  FLastInput := GetTickCount64;
+  FLockTimer := TTimer.Create(Self);
+  FLockTimer.Interval := 1000;
+  FLockTimer.OnTimer := LockTimerTick;
+  ApplicationEvents.OnMessage := AppMessage;
   FSearchParams := TPwSearchParams.Default;
   FSkipBin := True;
   BuildUi;
