@@ -48,6 +48,37 @@ begin
   Check(L.AutoLockMinutes = 0, 'clamp min');
   Check(L.ClipboardClearSeconds = MaxClipboardSeconds, 'clamp max');
 
+  S := TAppSettings.Default;
+  S.AddRecentFile('C:\a.kdbx');
+  S.AddRecentFile('C:\b.kdbx');
+  S.AddRecentFile('c:\A.kdbx');
+  Check((Length(S.RecentFiles) = 2) and (S.RecentFiles[0] = 'c:\A.kdbx') and (S.RecentFiles[1] = 'C:\b.kdbx'),
+    'recent files: most recent first, case-insensitive dedupe');
+  Check(S.LastDatabase = 'c:\A.kdbx', 'last database remembered');
+  S.MaxRecentFiles := 3;
+  S.AddRecentFile('C:\c.kdbx');
+  S.AddRecentFile('C:\d.kdbx');
+  Check((Length(S.RecentFiles) = 3) and (S.RecentFiles[0] = 'C:\d.kdbx') and (S.RecentFiles[2] = 'c:\A.kdbx'),
+    'recent files capped');
+  S.OpenLastOnStart := True;
+  S.BackupOnSave := True;
+  S.SaveToFile(F);
+  L.LoadFromFile(F);
+  Check((Length(L.RecentFiles) = 3) and (L.RecentFiles[0] = 'C:\d.kdbx') and (L.LastDatabase = 'C:\d.kdbx') and
+    L.OpenLastOnStart and L.BackupOnSave and L.RememberLastDatabase and (L.MaxRecentFiles = 3), 'recent roundtrip');
+  S.RemoveRecentFile('c:\D.kdbx');
+  Check((Length(S.RecentFiles) = 2) and (S.RecentFiles[0] = 'C:\c.kdbx'), 'remove recent file');
+  S.MaxRecentFiles := 0;
+  S.Normalize;
+  Check(Length(S.RecentFiles) = 0, 'recent list disabled');
+  S.AddRecentFile('C:\e.kdbx');
+  Check(Length(S.RecentFiles) = 0, 'nothing recorded when disabled');
+  S.RememberLastDatabase := False;
+  S.LastDatabase := 'C:\x.kdbx';
+  S.SaveToFile(F);
+  L.LoadFromFile(F);
+  Check(L.LastDatabase = '', 'last database not persisted when disabled');
+
   TFile.Delete(F);
   if Fails = 0 then Writeln('SettingsTest: OK') else Writeln('SettingsTest: ', Fails, ' failure(s)');
   ExitCode := Ord(Fails > 0);

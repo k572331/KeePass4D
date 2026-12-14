@@ -8,6 +8,7 @@ uses
   KeePassLib.Crypto in '..\KeePassLib\KeePassLib.Crypto.pas',
   KeePassLib.Argon2 in '..\KeePassLib\KeePassLib.Argon2.pas',
   KeePassLib.Wincrypt in '..\KeePassLib\KeePassLib.Wincrypt.pas',
+  KeePassLib.History in '..\KeePassLib\KeePassLib.History.pas',
   KeePassLib.Undo in '..\KeePassLib\KeePassLib.Undo.pas';
 
 var
@@ -103,6 +104,40 @@ begin
     Check(E.History.Count = 1, 'history preserved');
     M.Redo(Db, Bin);
     Check(Root.Groups[0].Entries[0].Binaries.Count = 1, 'attachment redone');
+
+    // history restore / delete are undoable
+    E := Root.Groups[0].Entries[0];
+    E.History.Clear;
+    E.Title := 'v1';
+    E.CreateBackup(10, -1);
+    E.Title := 'v2';
+    M.Clear;
+    M.Push(Db, 'Restore history entry', Bin);
+    Check(RestoreHistoryItem(E, 0, 10, -1), 'restore');
+    Check((E.Title = 'v1') and (E.History.Count = 2), 'restored, current kept in history');
+    Check(M.Undo(Db, Bin), 'undo restore');
+    E := Root.Groups[0].Entries[0];
+    Check((E.Title = 'v2') and (E.History.Count = 1), 'undo restore reverts content and history');
+    Check(M.Redo(Db, Bin), 'redo restore');
+    E := Root.Groups[0].Entries[0];
+    Check((E.Title = 'v1') and (E.History.Count = 2), 'redo restore');
+    M.Push(Db, 'Delete all history entries', Bin);
+    DeleteAllHistory(E);
+    Check(E.History.Count = 0, 'history deleted');
+    M.Undo(Db, Bin);
+    Check(Root.Groups[0].Entries[0].History.Count = 2, 'undo delete all history');
+    M.Push(Db, 'Delete history entry', Bin);
+    DeleteHistoryItem(Root.Groups[0].Entries[0], 0);
+    Check(Root.Groups[0].Entries[0].History.Count = 1, 'history item deleted');
+    M.Undo(Db, Bin);
+    Check(Root.Groups[0].Entries[0].History.Count = 2, 'undo delete history item');
+    M.Clear;
+    E := Root.Groups[0].Entries[0];
+    E.Title := 'One';
+    E.History.Clear;
+    E.CreateBackup(10, -1);
+    M.Push(Db, 'Add attachment', Bin);
+    E.SetBinary('a.txt', Prot('data'));
 
     // new push clears redo
     M.Undo(Db, Bin);

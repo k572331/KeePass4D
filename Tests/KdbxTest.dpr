@@ -16,6 +16,7 @@ uses
   KeePassLib.Wincrypt in '..\KeePassLib\KeePassLib.Wincrypt.pas',
   System.Security.Cryptography in '..\KeePassLib\System.Security.Cryptography.pas',
   KeePassLib.BCrypt in '..\KeePassLib\KeePassLib.BCrypt.pas',
+  KeePassLib.History in '..\KeePassLib\KeePassLib.History.pas',
   KeePassLib in '..\KeePassLib\KeePassLib.pas';
 
 function HashBytes(const B: TBytes): string;
@@ -441,6 +442,63 @@ begin
   end;
 end;
 
+function FirstEntry(G: TPwGroup): TPwEntry;
+var
+  Sub: TPwGroup;
+begin
+  if G.Entries.Count > 0 then Exit(G.Entries[0]);
+  for Sub in G.Groups do
+  begin
+    Result := FirstEntry(Sub);
+    if Result <> nil then Exit;
+  end;
+  Result := nil;
+end;
+
+// Entry history restore / delete on a generated fixture, persisted through a save and reload.
+procedure HistoryTests(const Dir, Pw: string; var Failed: Integer);
+var
+  K, K2: TKdbxFile;
+  E, E2: TPwEntry;
+  Fn, OrigPw, OrigTitle: string;
+begin
+  Fn := TPath.Combine(TPath.GetTempPath, 'kdbx_history.kdbx');
+  K := TKdbxFile.Create;
+  K2 := TKdbxFile.Create;
+  try
+    K.LoadFromFile(Pw, TPath.Combine(Dir, 'v4_argon2d_aes.kdbx'));
+    E := FirstEntry(K.Database.RootGroup);
+    Check(Failed, E <> nil, 'history fixture has an entry');
+    if E = nil then Exit;
+    E.History.Clear;
+    OrigPw := E.Password;
+    OrigTitle := E.Title;
+    E.CreateBackup(10, -1);
+    E.Password := 'newer';
+    E.Title := 'newer title';
+    Check(Failed, RestoreHistoryItem(E, 0, 10, -1), 'restore history item');
+    Check(Failed, (E.Password = OrigPw) and (E.Title = OrigTitle), 'restored content is current');
+    Check(Failed, (E.History.Count = 2) and (E.History[1].Password = 'newer'),
+      'previous current state moved into history, item kept');
+    Check(Failed, not RestoreHistoryItem(E, 5, 10, -1) and not RestoreHistoryItem(E, -1, 10, -1), 'bad index refused');
+
+    Check(Failed, RestoreHistoryItem(E, 0, 1, -1) and (E.History.Count = 1), 'restore honours MaxItems');
+
+    K.SaveToFile(Pw, Fn);
+    K2.LoadFromFile(Pw, Fn);
+    E2 := K2.Database.RootGroup.FindEntry(E.Uuid);
+    Check(Failed, (E2 <> nil) and (E2.Password = OrigPw) and (E2.History.Count = 1), 'restore survives save/load');
+    Check(Failed, DeleteHistoryItem(E2, 0) and (E2.History.Count = 0) and not DeleteHistoryItem(E2, 0),
+      'delete history item');
+    E2.CreateBackup(10, -1);
+    E2.CreateBackup(10, -1);
+    Check(Failed, (DeleteAllHistory(E2) = 2) and (E2.History.Count = 0), 'delete all history');
+  finally
+    K2.Free;
+    K.Free;
+    if TFile.Exists(Fn) then TFile.Delete(Fn);
+  end;
+end;
 // Regression: saving over an existing file used to fail with OS error 183.
 procedure SaveOverwriteTests(var Failed: Integer);
 var
@@ -626,6 +684,7 @@ begin
     UpgradeTests(Dir, Failed);
     SettingsTests(Dir, Failed);
     SaveOverwriteTests(Failed);
+    HistoryTests(Dir, Pw, Failed);
   except
     on E: Exception do
     begin

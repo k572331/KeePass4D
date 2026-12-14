@@ -1,6 +1,8 @@
-﻿# ChangeLog
+# ChangeLog
 
 ## Unreleased
+
+* File safety and history: File > Recent files (MRU, configurable length, persisted in `KeePass4D.ini`, last database pre-filled in the Open dialog, optional auto-open at start); external-change detection on save (size/SHA-256 compared to the state at load, dialog Overwrite / Save as / Cancel, auto-lock skips saving a changed file); optional `.bak` backup of the previous file (Options > Files); History tab: View / Restore / Delete / Delete all with undo (`KeePassLib.History`, `KeePassLib.FileGuard`, `FileSafetyUnit`). Tests: `FileGuardTest`, `SettingsTest`, `UndoTest`, `KdbxTest.HistoryTests`. UI not interactively tested
 
 * Undo / redo (Edit > Undo / Redo, Ctrl+Z / Ctrl+Y, menu shows the action name) for add/edit/delete/move/duplicate of groups and entries and attachment add/remove; snapshot based (KeePassLib.Undo, 50 steps, includes recycle bin GUID and deleted objects), stack cleared on close/lock/open/new, dirty flag returns to clean when undoing back to the saved state. Test: UndoTest. UI not interactively tested
 * Database settings dialog (File > Database settings...): name, description, default user name, recycle bin (on/off, group), format KDBX 3.1/4.1, cipher AES-256/ChaCha20, compression, KDF AES-KDF/Argon2d/Argon2id with rounds/iterations/memory/parallelism and 1-second calibration, history limits; New database dialog gained format/cipher/KDF choice. Library: `KdfKind`, `KdfRounds`, `Argon2*`, `TargetMajor`, `CalibrateAesRounds`/`CalibrateArgon2Iterations`; Argon2 parameters of a loaded file are now preserved and editable. Tests: `KdbxTest.SettingsTests` (round trip for all KDFs, 3.1 vs 4.1) + pykeepass check in `gen_kdbx.py --verify`. UI not interactively tested

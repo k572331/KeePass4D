@@ -23,10 +23,10 @@ Status: **done** / **partial** / **open**.
 | Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |
 | Windows user account key component (DPAPI) | open |
 | Empty recycle bin, recycle bin options, create bin if missing in settings | partial (options in Database settings; empty/create open) |
-| Entry history UI: restore / delete history items | partial |
+| Entry history UI: restore / delete history items (view, restore, delete, delete all, undoable; UI not interactively tested) | done |
 | Database settings dialog (name, description, cipher, KDF parameters, history limits, recycle bin) | done |
-| File locking / detect external change before save, backup of previous file | open |
-| Recent files list, remember last database | open |
+| File locking / detect external change before save, backup of previous file (change check + overwrite/save as/cancel dialog, optional .bak; no file locking; UI not interactively tested) | done |
+| Recent files list, remember last database (File > Recent files, option to open last database at start; UI not interactively tested) | done |
 
 ## Priority 2 - productivity
 

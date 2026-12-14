@@ -25,6 +25,14 @@ type
     LockOnMinimize: Boolean;
     LockOnSessionLock: Boolean;
     ClipboardClearSeconds: Integer; // 0 = never clear
+    RecentFiles: TArray<string>;   // most recent first
+    MaxRecentFiles: Integer;       // 0 = recent files list disabled
+    RememberLastDatabase: Boolean; // remember the last database (pre-fills the Open dialog)
+    OpenLastOnStart: Boolean;      // offer to open the last database at startup
+    BackupOnSave: Boolean;         // keep the previous file as .bak when saving
+    LastDatabase: string;
+    procedure AddRecentFile(const FileName: string);
+    procedure RemoveRecentFile(const FileName: string);
     class function Default: TAppSettings; static;
     procedure Normalize;
     procedure LoadFromFile(const FileName: string);
@@ -34,6 +42,7 @@ type
 const
   MaxAutoLockMinutes = 1440;
   MaxClipboardSeconds = 3600;
+  MaxRecentFilesLimit = 30;
 
 { KeePass4D.ini next to the EXE if present (portable), else %APPDATA%\KeePass4D. }
 function SettingsFileName: string;
@@ -41,10 +50,11 @@ function SettingsFileName: string;
 implementation
 
 uses
-  System.SysUtils, System.IniFiles, System.IOUtils, System.Math;
+  System.SysUtils, System.IniFiles, System.IOUtils, System.Math, System.StrUtils;
 
 const
   SecSecurity = 'Security';
+  SecFiles = 'Files';
 
 class function TAppSettings.Default: TAppSettings;
 begin
@@ -52,17 +62,53 @@ begin
   Result.LockOnMinimize := False;
   Result.LockOnSessionLock := True;
   Result.ClipboardClearSeconds := 15;
+  Result.RecentFiles := nil;
+  Result.MaxRecentFiles := 10;
+  Result.RememberLastDatabase := True;
+  Result.OpenLastOnStart := False;
+  Result.BackupOnSave := False;
+  Result.LastDatabase := '';
 end;
 
 procedure TAppSettings.Normalize;
 begin
   AutoLockMinutes := EnsureRange(AutoLockMinutes, 0, MaxAutoLockMinutes);
   ClipboardClearSeconds := EnsureRange(ClipboardClearSeconds, 0, MaxClipboardSeconds);
+  MaxRecentFiles := EnsureRange(MaxRecentFiles, 0, MaxRecentFilesLimit);
+  if Length(RecentFiles) > MaxRecentFiles then
+    SetLength(RecentFiles, MaxRecentFiles);
+end;
+
+procedure TAppSettings.RemoveRecentFile(const FileName: string);
+var
+  I, J: Integer;
+begin
+  J := 0;
+  for I := 0 to High(RecentFiles) do
+    if not SameText(RecentFiles[I], FileName) then
+    begin
+      RecentFiles[J] := RecentFiles[I];
+      Inc(J);
+    end;
+  SetLength(RecentFiles, J);
+end;
+
+procedure TAppSettings.AddRecentFile(const FileName: string);
+begin
+  if FileName = '' then Exit;
+  if RememberLastDatabase then LastDatabase := FileName;
+  if MaxRecentFiles <= 0 then Exit;
+  RemoveRecentFile(FileName);
+  Insert(FileName, RecentFiles, 0);
+  if Length(RecentFiles) > MaxRecentFiles then
+    SetLength(RecentFiles, MaxRecentFiles);
 end;
 
 procedure TAppSettings.LoadFromFile(const FileName: string);
 var
   Ini: TIniFile;
+  I, N: Integer;
+  S: string;
 begin
   Self := Default;
   if not TFile.Exists(FileName) then Exit;
@@ -72,6 +118,22 @@ begin
     LockOnMinimize := Ini.ReadBool(SecSecurity, 'LockOnMinimize', LockOnMinimize);
     LockOnSessionLock := Ini.ReadBool(SecSecurity, 'LockOnSessionLock', LockOnSessionLock);
     ClipboardClearSeconds := Ini.ReadInteger(SecSecurity, 'ClipboardClearSeconds', ClipboardClearSeconds);
+    MaxRecentFiles := Ini.ReadInteger(SecFiles, 'MaxRecentFiles', MaxRecentFiles);
+    RememberLastDatabase := Ini.ReadBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);
+    OpenLastOnStart := Ini.ReadBool(SecFiles, 'OpenLastOnStart', OpenLastOnStart);
+    BackupOnSave := Ini.ReadBool(SecFiles, 'BackupOnSave', BackupOnSave);
+    LastDatabase := Ini.ReadString(SecFiles, 'LastDatabase', '');
+    N := 0;
+    for I := 0 to MaxRecentFilesLimit - 1 do
+    begin
+      S := Ini.ReadString(SecFiles, 'Recent' + IntToStr(I), '');
+      if (S <> '') and (N < MaxRecentFilesLimit) then
+      begin
+        SetLength(RecentFiles, N + 1);
+        RecentFiles[N] := S;
+        Inc(N);
+      end;
+    end;
   finally
     Ini.Free;
   end;
@@ -81,6 +143,7 @@ end;
 procedure TAppSettings.SaveToFile(const FileName: string);
 var
   Ini: TIniFile;
+  I: Integer;
 begin
   Normalize;
   ForceDirectories(ExtractFilePath(FileName));
@@ -90,6 +153,16 @@ begin
     Ini.WriteBool(SecSecurity, 'LockOnMinimize', LockOnMinimize);
     Ini.WriteBool(SecSecurity, 'LockOnSessionLock', LockOnSessionLock);
     Ini.WriteInteger(SecSecurity, 'ClipboardClearSeconds', ClipboardClearSeconds);
+    Ini.WriteInteger(SecFiles, 'MaxRecentFiles', MaxRecentFiles);
+    Ini.WriteBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);
+    Ini.WriteBool(SecFiles, 'OpenLastOnStart', OpenLastOnStart);
+    Ini.WriteBool(SecFiles, 'BackupOnSave', BackupOnSave);
+    Ini.WriteString(SecFiles, 'LastDatabase', IfThen(RememberLastDatabase, LastDatabase, ''));
+    for I := 0 to MaxRecentFilesLimit - 1 do
+      if I < Length(RecentFiles) then
+        Ini.WriteString(SecFiles, 'Recent' + IntToStr(I), RecentFiles[I])
+      else
+        Ini.DeleteKey(SecFiles, 'Recent' + IntToStr(I));
   finally
     Ini.Free;
   end;

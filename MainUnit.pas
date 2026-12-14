@@ -24,7 +24,7 @@ uses
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
   System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search,
-  KeePassSettings, KeePassLib.Undo;
+  KeePassSettings, KeePassLib.Undo, KeePassLib.FileGuard;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
@@ -56,6 +56,9 @@ type
     FDirty, FUpgradeWarned: Boolean;
     FUndo: TUndoManager;
     FBaseDirty: Boolean;
+    FStamp: TFileStamp;
+    FMiRecent: TMenuItem;
+    FBtnHistView, FBtnHistRestore, FBtnHistDelete, FBtnHistDeleteAll: TButton;
     FMiUndo, FMiRedo: TMenuItem;
     FMenu: TMainMenu;
     FEntryPopup, FTreePopup: TPopupMenu;
@@ -82,6 +85,18 @@ type
     FLockFile, FLockKeyFile: string;
     FLastInput: UInt64;
     FLockTimer: TTimer;
+    procedure BuildRecentMenu;
+    procedure RecentClick(Sender: TObject);
+    procedure ClearRecentClick(Sender: TObject);
+    procedure OpenDatabaseFile(const FileName: string);
+    procedure RememberFile(const FileName: string);
+    procedure OfferOpenLast;
+    function WriteDatabase(const FileName: string): Boolean;
+    procedure HistSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure HistViewClick(Sender: TObject);
+    procedure HistRestoreClick(Sender: TObject);
+    procedure HistDeleteClick(Sender: TObject);
+    procedure HistDeleteAllClick(Sender: TObject);
     procedure LockClick(Sender: TObject);
     procedure OptionsClick(Sender: TObject);
     procedure LockTimerTick(Sender: TObject);
@@ -169,7 +184,8 @@ implementation
 {$R *.dfm}
 
 uses
-  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, DbSettingsUnit, PwGenUnit, OptionsUnit;
+  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, DbSettingsUnit, PwGenUnit, OptionsUnit,
+  KeePassLib.History, FileSafetyUnit;
 
 function FindNode(Tree: TTreeView; G: TPwGroup): TTreeNode; forward;
 
@@ -361,13 +377,39 @@ begin
   Sheet := TTabSheet.Create(Self);
   Sheet.PageControl := FPages;
   Sheet.Caption := 'History';
+  Bottom := TPanel.Create(Self);
+  Bottom.Parent := Sheet;
+  Bottom.Align := alBottom;
+  Bottom.Height := 34;
+  Bottom.BevelOuter := bvNone;
+  FBtnHistView := TButton.Create(Self);
+  FBtnHistView.Parent := Bottom;
+  FBtnHistView.SetBounds(4, 4, 90, 25);
+  FBtnHistView.Caption := 'View...';
+  FBtnHistView.OnClick := HistViewClick;
+  FBtnHistRestore := TButton.Create(Self);
+  FBtnHistRestore.Parent := Bottom;
+  FBtnHistRestore.SetBounds(100, 4, 90, 25);
+  FBtnHistRestore.Caption := 'Restore';
+  FBtnHistRestore.OnClick := HistRestoreClick;
+  FBtnHistDelete := TButton.Create(Self);
+  FBtnHistDelete.Parent := Bottom;
+  FBtnHistDelete.SetBounds(196, 4, 90, 25);
+  FBtnHistDelete.Caption := 'Delete';
+  FBtnHistDelete.OnClick := HistDeleteClick;
+  FBtnHistDeleteAll := TButton.Create(Self);
+  FBtnHistDeleteAll.Parent := Bottom;
+  FBtnHistDeleteAll.SetBounds(292, 4, 100, 25);
+  FBtnHistDeleteAll.Caption := 'Delete all';
+  FBtnHistDeleteAll.OnClick := HistDeleteAllClick;
   FHistory := TListView.Create(Self);
   FHistory.Parent := Sheet;
   FHistory.Align := alClient;
   FHistory.ViewStyle := vsReport;
   FHistory.ReadOnly := True;
   FHistory.RowSelect := True;
-  with FHistory.Columns.Add do begin Caption := 'Modified'; Width := 140; end;
+  FHistory.HideSelection := False;
+  FHistory.OnSelectItem := HistSelect;  with FHistory.Columns.Add do begin Caption := 'Modified'; Width := 140; end;
   with FHistory.Columns.Add do begin Caption := 'Title'; Width := 120; end;
   with FHistory.Columns.Add do begin Caption := 'User name'; Width := 100; end;
   with FHistory.Columns.Add do begin Caption := 'Password'; Width := 100; end;
@@ -620,6 +662,7 @@ begin
   FPassword := '';
   FKeyFile := '';
   FFileName := '';
+  FStamp := Default(TFileStamp);
   FDirty := False;
   FBaseDirty := False;
   FUndo.Clear;
@@ -661,6 +704,8 @@ begin
   AddMenuItem(M, '-', nil);
   FMiLock := AddMenuItem(M, '&Lock workspace', LockClick, ShortCut(Ord('L'), [ssCtrl]));
   FMiClose := AddMenuItem(M, '&Close database', CloseClick);
+  AddMenuItem(M, '-', nil);
+  FMiRecent := AddMenuItem(M, '&Recent files', nil);
   AddMenuItem(M, '-', nil);
   AddMenuItem(M, 'E&xit', ExitClick);
 
@@ -723,6 +768,10 @@ begin
   FBtnAttAdd.Enabled := HasEntry;
   FBtnAttRemove.Enabled := HasEntry and (FAttachments.Selected <> nil);
   FBtnAttSave.Enabled := HasEntry and (FAttachments.Selected <> nil);
+  FBtnHistView.Enabled := HasEntry and (FHistory.Selected <> nil);
+  FBtnHistRestore.Enabled := FBtnHistView.Enabled;
+  FBtnHistDelete.Enabled := FBtnHistView.Enabled;
+  FBtnHistDeleteAll.Enabled := HasEntry and (FHistory.Items.Count > 0);
   if Open then
     Caption := Format('%s%s - %s', [IfThen(FDirty, '*', ''), DefaultApplicationTitle,
       IfThen(FFileName = '', '(new database)', TPath.GetFileNameWithoutExtension(FFileName))])
@@ -838,16 +887,29 @@ begin
   end;
 end;
 
+function TMainForm.WriteDatabase(const FileName: string): Boolean;
+begin
+  if FSettings.BackupOnSave then CreateFileBackup(FileName);
+  FKdbx.SaveToFile(FPassword, FileName, FKeyFile);
+  FStamp := CaptureStamp(FileName);
+  Result := True;
+end;
+
 function TMainForm.SaveTo(const FileName: string): Boolean;
 var
   WasUpgraded: Boolean;
 begin
   Result := False;
+  if SameText(FileName, FFileName) and FileChangedSince(FStamp, FileName) then
+    case ExternalChangeDialog(Self, FileName) of
+      ecSaveAs: Exit(DoSaveAs);
+      ecCancel: Exit;
+    end;
   WasUpgraded := FKdbx.VersionUpgraded;
   Screen.Cursor := crHourGlass;
   try
     try
-      FKdbx.SaveToFile(FPassword, FileName, FKeyFile);
+      WriteDatabase(FileName);
     except
       on E: Exception do
       begin
@@ -862,6 +924,7 @@ begin
     MessageDlg('The database was saved in KDBX 4.1 format (the loaded file used the older KDBX 3 format with ' +
       'ChaCha20 or Argon2). Older KeePass versions may not open it.', mtInformation, [mbOk], 0);
   FFileName := FileName;
+  RememberFile(FileName);
   FDirty := False;
   FBaseDirty := False;
   FUndo.MarkSaved;
@@ -936,6 +999,11 @@ end;
 
 procedure TMainForm.OpenClick(Sender: TObject);
 begin
+  if FSettings.RememberLastDatabase and (FSettings.LastDatabase <> '') then
+  begin
+    FileOpen.Dialog.InitialDir := ExtractFilePath(FSettings.LastDatabase);
+    FileOpen.Dialog.FileName := FSettings.LastDatabase;
+  end;
   FileOpen.Execute;
 end;
 
@@ -1346,12 +1414,24 @@ begin
 end;
 
 procedure TMainForm.FileOpenAccept(Sender: TObject);
+begin
+  OpenDatabaseFile(FileOpen.Dialog.FileName);
+end;
+
+procedure TMainForm.OpenDatabaseFile(const FileName: string);
 var
   Loaded: Boolean;
   mr: Integer;
   Dlg: TPasswordForm;
 begin
   Loaded := False;
+  if not TFile.Exists(FileName) then
+  begin
+    MessageDlg('The file does not exist:' + sLineBreak + FileName, mtError, [mbOk], 0);
+    FSettings.RemoveRecentFile(FileName);
+    BuildRecentMenu;
+    Exit;
+  end;
   if not ConfirmDiscard then Exit;
   Dlg := TPasswordForm.Create(Self);
   try
@@ -1364,12 +1444,14 @@ begin
         CloseDatabase;
         Screen.Cursor := crHourGlass;
         try
-          FKdbx.LoadFromFile(Dlg.Password, FileOpen.Dialog.FileName, True, Dlg.KeyFile);
+          FKdbx.LoadFromFile(Dlg.Password, FileName, True, Dlg.KeyFile);
         finally
           Screen.Cursor := crDefault;
         end;
         Loaded := True;
-        FFileName := FileOpen.Dialog.FileName;
+        FFileName := FileName;
+        FStamp := CaptureStamp(FileName);
+        RememberFile(FileName);
         FLocked := False;
         FPassword := Dlg.Password;
         FKeyFile := Dlg.KeyFile;
@@ -1391,6 +1473,124 @@ begin
   finally
     Dlg.Free;
   end;
+end;
+
+procedure TMainForm.RememberFile(const FileName: string);
+begin
+  FSettings.AddRecentFile(FileName);
+  try
+    FSettings.SaveToFile(SettingsFileName);
+  except
+    // settings are not essential
+  end;
+  BuildRecentMenu;
+end;
+
+procedure TMainForm.BuildRecentMenu;
+var
+  I: Integer;
+  Item: TMenuItem;
+begin
+  FMiRecent.Clear;
+  for I := 0 to High(FSettings.RecentFiles) do
+  begin
+    Item := AddMenuItem(FMiRecent, Format('&%d  %s', [(I + 1) mod 10, StringReplace(FSettings.RecentFiles[I], '&', '&&', [rfReplaceAll])]), RecentClick);
+    Item.Tag := I;
+  end;
+  if FMiRecent.Count > 0 then
+  begin
+    AddMenuItem(FMiRecent, '-', nil);
+    AddMenuItem(FMiRecent, '&Clear list', ClearRecentClick);
+  end;
+  FMiRecent.Enabled := FMiRecent.Count > 0;
+end;
+
+procedure TMainForm.RecentClick(Sender: TObject);
+var
+  I: Integer;
+begin
+  I := TMenuItem(Sender).Tag;
+  if (I >= 0) and (I <= High(FSettings.RecentFiles)) then
+    OpenDatabaseFile(FSettings.RecentFiles[I]);
+end;
+
+procedure TMainForm.ClearRecentClick(Sender: TObject);
+begin
+  FSettings.RecentFiles := nil;
+  try
+    FSettings.SaveToFile(SettingsFileName);
+  except
+    // settings are not essential
+  end;
+  BuildRecentMenu;
+end;
+
+procedure TMainForm.OfferOpenLast;
+begin
+  if FSettings.OpenLastOnStart and (FSettings.LastDatabase <> '') and TFile.Exists(FSettings.LastDatabase) then
+    OpenDatabaseFile(FSettings.LastDatabase);
+end;
+
+procedure TMainForm.HistSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+begin
+  UpdateUi;
+end;
+
+procedure TMainForm.HistViewClick(Sender: TObject);
+var
+  E: TPwEntry;
+begin
+  E := CurrentEntry;
+  if (E <> nil) and (FHistory.Selected <> nil) then
+    ViewHistoryItemDialog(Self, E.History[FHistory.Selected.Index]);
+end;
+
+procedure TMainForm.HistRestoreClick(Sender: TObject);
+var
+  E: TPwEntry;
+begin
+  E := CurrentEntry;
+  if (E = nil) or (FHistory.Selected = nil) then Exit;
+  if MessageDlg('Restore the selected version? The current state is kept in the history.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  PushUndo('Restore history entry');
+  if RestoreHistoryItem(E, FHistory.Selected.Index, FKdbx.HistoryMaxItems, FKdbx.HistoryMaxSize) then
+  begin
+    MarkDirty;
+    ShowGroup(E);
+  end
+  else
+    DiscardUndo;
+end;
+
+procedure TMainForm.HistDeleteClick(Sender: TObject);
+var
+  E: TPwEntry;
+begin
+  E := CurrentEntry;
+  if (E = nil) or (FHistory.Selected = nil) then Exit;
+  if MessageDlg('Delete the selected history entry?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  PushUndo('Delete history entry');
+  if DeleteHistoryItem(E, FHistory.Selected.Index) then
+  begin
+    MarkDirty;
+    ShowGroup(E);
+  end
+  else
+    DiscardUndo;
+end;
+
+procedure TMainForm.HistDeleteAllClick(Sender: TObject);
+var
+  E: TPwEntry;
+begin
+  E := CurrentEntry;
+  if (E = nil) or (E.History.Count = 0) then Exit;
+  if MessageDlg('Delete all history entries of this entry?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  PushUndo('Delete all history entries');
+  DeleteAllHistory(E);
+  MarkDirty;
+  ShowGroup(E);
 end;
 
 procedure TMainForm.CreateWnd;
@@ -1498,9 +1698,10 @@ begin
     if Auto then
     begin
       Result := False;
-      if FFileName <> '' then
+      // never overwrite a file changed by another program without asking
+      if (FFileName <> '') and not FileChangedSince(FStamp, FFileName) then
         try
-          FKdbx.SaveToFile(FPassword, FFileName, FKeyFile);
+          WriteDatabase(FFileName);
           FDirty := False;
         except
           // keep the database open rather than lose changes
@@ -1573,6 +1774,7 @@ begin
     if Loaded then
     begin
       FFileName := FLockFile;
+      FStamp := CaptureStamp(FFileName);
       FPassword := Dlg.Password;
       FKeyFile := Dlg.KeyFile;
       FDirty := False;
@@ -1625,10 +1827,12 @@ begin
   BuildUi;
   BuildMenu;
   BuildPopups;
+  BuildRecentMenu;
   OnCloseQuery := FormCloseQuery;
   FAttachments.OnSelectItem := AttSelect;
   ShowEntry(nil);
   UpdateUi;
+  TThread.ForceQueue(nil, OfferOpenLast);
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);

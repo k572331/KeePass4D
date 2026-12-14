@@ -33,10 +33,10 @@ var
   Dlg: TForm;
   Pages: TPageControl;
   Tab: TTabSheet;
-  EdLock, EdClip: TEdit;
-  UdLock, UdClip: TUpDown;
-  LblLock, LblClip: TLabel;
-  ChkMin, ChkSession: TCheckBox;
+  EdLock, EdClip, EdRecent: TEdit;
+  UdLock, UdClip, UdRecent: TUpDown;
+  LblLock, LblClip, LblRecent: TLabel;
+  ChkMin, ChkSession, ChkRemember, ChkOpenLast, ChkBackup: TCheckBox;
   Btn: TButton;
 
   function AddLabel(const Caption: string; X, Y: Integer): TLabel;
@@ -68,7 +68,7 @@ var
   begin
     Result := TCheckBox.Create(Dlg);
     Result.Parent := Tab;
-    Result.SetBounds(16, Y, 400, 20);
+    Result.SetBounds(16, Y, Tab.ClientWidth - 32, 20);
     Result.Caption := Caption;
     Result.Checked := Value;
   end;
@@ -97,6 +97,16 @@ begin
     LblClip := AddLabel('Clear clipboard after (seconds, 0 = never):', 16, 130);
     EdClip := AddSpin(LblClip, 148, MaxClipboardSeconds, Settings.ClipboardClearSeconds, UdClip);
 
+    Tab := TTabSheet.Create(Dlg);
+    Tab.PageControl := Pages;
+    Tab.Caption := 'Files';
+    LblRecent := AddLabel('Number of recent files in the File menu (0 = none):', 16, 12);
+    EdRecent := AddSpin(LblRecent, 30, MaxRecentFilesLimit, Settings.MaxRecentFiles, UdRecent);
+    ChkRemember := AddCheck('Remember the last database (pre-selects it in the Open dialog)', 66,
+      Settings.RememberLastDatabase);
+    ChkOpenLast := AddCheck('Offer to open the last database at startup', 94, Settings.OpenLastOnStart);
+    ChkBackup := AddCheck('Keep the previous file as .bak when saving', 122, Settings.BackupOnSave);
+
     Btn := TButton.Create(Dlg);
     Btn.Parent := Dlg;
     Btn.Caption := 'OK';
@@ -117,7 +127,10 @@ begin
       Settings.LockOnMinimize := ChkMin.Checked;
       Settings.LockOnSessionLock := ChkSession.Checked;
       Settings.ClipboardClearSeconds := StrToIntDef(EdClip.Text, Settings.ClipboardClearSeconds);
-      Settings.Normalize;
+      Settings.MaxRecentFiles := StrToIntDef(EdRecent.Text, Settings.MaxRecentFiles);
+      Settings.RememberLastDatabase := ChkRemember.Checked;
+      Settings.OpenLastOnStart := ChkOpenLast.Checked;
+      Settings.BackupOnSave := ChkBackup.Checked;      Settings.Normalize;
     end;
   finally
     Dlg.Free;

@@ -19,7 +19,10 @@ uses
   KeePassLib.PwGen in 'KeePassLib\KeePassLib.PwGen.pas',
   PwGenUnit in 'Forms\PwGenUnit.pas',
   KeePassSettings in 'KeePassSettings.pas',
-  OptionsUnit in 'Forms\OptionsUnit.pas';
+  OptionsUnit in 'Forms\OptionsUnit.pas',
+  KeePassLib.FileGuard in 'KeePassLib\KeePassLib.FileGuard.pas',
+  KeePassLib.History in 'KeePassLib\KeePassLib.History.pas',
+  FileSafetyUnit in 'Forms\FileSafetyUnit.pas';
 
 {$R *.res}
 
