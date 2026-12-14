@@ -13,6 +13,7 @@ uses
   KeePassLib.Keys in 'KeePassLib\KeePassLib.Keys.pas',
   PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm},
   EditUnit in 'Forms\EditUnit.pas',
+  DbSettingsUnit in 'Forms\DbSettingsUnit.pas',
   KeePassLib.Search in 'KeePassLib\KeePassLib.Search.pas',
   KeePassLib.Undo in 'KeePassLib\KeePassLib.Undo.pas',
   KeePassLib.PwGen in 'KeePassLib\KeePassLib.PwGen.pas',

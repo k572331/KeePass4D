@@ -20,8 +20,30 @@ unit EditUnit;
 interface
 
 uses
-  System.SysUtils, System.Classes, Vcl.Controls, Vcl.Forms, Vcl.Dialogs,
-  KeePassLib.Model;
+  System.SysUtils, System.Classes, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls,
+  KeePassLib, KeePassLib.Model;
+
+type
+  /// Format choices of the "New database" dialog.
+  TNewDbOptions = record
+    Major: Integer;
+    ChaCha20: Boolean;
+    Kdf: TKdfKind;
+  end;
+
+/// Helpers shared by the code-built dialogs.
+function NewDlg(AOwner: TComponent; const ACaption: string; W, H: Integer): TForm;
+function AddLabel(P: TWinControl; const ACaption: string; X, Y: Integer): TLabel;
+function AddEdit(P: TWinControl; X, Y, W: Integer; const Text: string = ''): TEdit;
+function AddCombo(P: TWinControl; X, Y, W: Integer; const Items: array of string;
+  Index: Integer): TComboBox;
+function AddButton(P: TWinControl; const ACaption: string; X, Y, W: Integer;
+  AProc: TProc): TButton;
+procedure AddOkCancel(F: TForm; OkProc: TProc);
+/// Wraps a procedure as an event handler owned by AOwner.
+function ProcEvent(AOwner: TComponent; AProc: TProc): TNotifyEvent;
+/// Wrapped, fixed-width note text; the height follows the text.
+function AddNote(P: TWinControl; const AText: string; X, Y, W: Integer): TLabel;
 
 /// Best-effort overwrite of a string's characters in memory.
 procedure WipeString(var S: string);
@@ -32,7 +54,8 @@ function EditGroupDialog(AOwner: TComponent; G: TPwGroup; const ACaption: string
 function EditEntryDialog(AOwner: TComponent; E: TPwEntry; const ACaption: string): Boolean;
 /// Group tree; the group Exclude and its subtree are not offered. Nil on cancel.
 function PickGroupDialog(AOwner: TComponent; Root, Exclude: TPwGroup; const ACaption: string): TPwGroup;
-function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string;
+  out Opts: TNewDbOptions): Boolean;
 /// Optional mouse/text entropy prompt for key file creation; False on cancel.
 function CollectEntropyDialog(AOwner: TComponent; out Entropy: TBytes): Boolean;
 /// New password and/or key file for the open database; False on cancel.
@@ -46,7 +69,7 @@ implementation
 
 uses
   Winapi.Windows, System.IOUtils, System.DateUtils, System.Generics.Collections,
-  Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes, PwGenUnit,
+  Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.Samples.Spin, System.UITypes, PwGenUnit,
   KeePassLib.Keys, KeePassLib.Crypto;
 
 const
@@ -131,12 +154,37 @@ begin
   Result.Caption := ACaption;
 end;
 
-function AddEdit(P: TWinControl; X, Y, W: Integer; const Text: string = ''): TEdit;
+function AddEdit(P: TWinControl; X, Y, W: Integer; const Text: string): TEdit;
 begin
   Result := TEdit.Create(P);
   Result.Parent := P;
   Result.SetBounds(X, Y, W, 23);
   Result.Text := Text;
+end;
+
+function AddCombo(P: TWinControl; X, Y, W: Integer; const Items: array of string;
+  Index: Integer): TComboBox;
+var
+  S: string;
+begin
+  Result := TComboBox.Create(P);
+  Result.Parent := P;
+  Result.SetBounds(X, Y, W, 23);
+  Result.Style := csDropDownList;
+  for S in Items do
+    Result.Items.Add(S);
+  Result.ItemIndex := Index;
+end;
+
+function AddNote(P: TWinControl; const AText: string; X, Y, W: Integer): TLabel;
+begin
+  Result := TLabel.Create(P);
+  Result.Parent := P;
+  Result.AutoSize := False;
+  Result.WordWrap := True;
+  Result.SetBounds(X, Y, W, 15);
+  Result.Caption := AText;
+  Result.AutoSize := True;
 end;
 
 function AddButton(P: TWinControl; const ACaption: string; X, Y, W: Integer;
@@ -148,6 +196,11 @@ begin
   Result.Caption := ACaption;
   if Assigned(AProc) then
     Result.OnClick := TClickProxy.Create(P, AProc).Click;
+end;
+
+function ProcEvent(AOwner: TComponent; AProc: TProc): TNotifyEvent;
+begin
+  Result := TClickProxy.Create(AOwner, AProc).Click;
 end;
 
 procedure AddOkCancel(F: TForm; OkProc: TProc);
@@ -940,30 +993,69 @@ begin
   end;
 end;
 
-function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string): Boolean;
+function NewDatabaseDialog(AOwner: TComponent; out DbName, Password, KeyFile: string;
+  out Opts: TNewDbOptions): Boolean;
 var
   F: TForm;
   EdName, EdPw, EdPw2, EdKey: TEdit;
+  CbFormat, CbCipher, CbKdf: TComboBox;
+  Note: TLabel;
   RName, RPw, RKey: string;
+  ROpts: TNewDbOptions;
+  LabelX: Integer;
+
 begin
   DbName := '';
   Password := '';
   KeyFile := '';
+  Opts.Major := 4;
+  Opts.ChaCha20 := False;
+  Opts.Kdf := TKdfKind.Argon2d;
+  ROpts := Opts;
   RName := '';
   RPw := '';
   RKey := '';
-  F := NewDlg(AOwner, 'New database', 420, 210);
+  F := NewDlg(AOwner, 'New database', 440, 350);
   try
     AddLabel(F, 'Name', 8, 10);
-    EdName := AddEdit(F, 100, 10, 310, 'Database');
+    EdName := AddEdit(F, 100, 10, 330, 'Database');
     AddLabel(F, 'Password', 8, 42);
-    EdPw := AddEdit(F, 100, 42, 310);
+    EdPw := AddEdit(F, 100, 42, 330, '');
     EdPw.PasswordChar := '*';
     AddLabel(F, 'Repeat', 8, 74);
-    EdPw2 := AddEdit(F, 100, 74, 310);
+    EdPw2 := AddEdit(F, 100, 74, 330, '');
     EdPw2.PasswordChar := '*';
     EdKey := AddKeyFileRow(F, 106);
-    AddLabel(F, 'Defaults: AES-256, Argon2d, GZip (KDBX 4.1). A key file is optional; create one with "Create...".', 8, 140).SetBounds(8, 143, 404, 30);
+    AddLabel(F, 'Format', 8, 146);
+    CbFormat := AddCombo(F, 100, 146, 330, ['KDBX 4.1 (recommended)', 'KDBX 3.1 (older KeePass versions)'], 0);
+    AddLabel(F, 'Encryption', 8, 178);
+    CbCipher := AddCombo(F, 100, 178, 330, ['AES-256', 'ChaCha20'], 0);
+    AddLabel(F, 'Key derivation', 8, 210);
+    CbKdf := AddCombo(F, 100, 210, 330, ['AES-KDF', 'Argon2d', 'Argon2id'], 1);
+    CbFormat.OnChange := ProcEvent(F,
+      procedure
+      begin
+        if CbFormat.ItemIndex = 1 then
+        begin
+          CbCipher.ItemIndex := 0;
+          CbKdf.ItemIndex := 0;
+        end;
+      end);
+    CbCipher.OnChange := ProcEvent(F,
+      procedure
+      begin
+        if CbCipher.ItemIndex <> 0 then CbFormat.ItemIndex := 0;
+      end);
+    CbKdf.OnChange := ProcEvent(F,
+      procedure
+      begin
+        if CbKdf.ItemIndex <> 0 then CbFormat.ItemIndex := 0;
+      end);
+    LabelX := 8;
+    Note := AddNote(F, 'KDBX 3.1 supports only AES-256 with AES-KDF; choosing it selects both, and ' +
+      'choosing ChaCha20 or Argon2 switches the format to KDBX 4.1. ' +
+      'Key derivation parameters use defaults; use "1 second delay" in Database settings to calibrate them. ' +
+      'A key file is optional; create one with "Create...".', LabelX, 246, 424);
     AddOkCancel(F,
       procedure
       begin
@@ -985,6 +1077,9 @@ begin
         RName := Trim(EdName.Text);
         RPw := EdPw.Text;
         RKey := Trim(EdKey.Text);
+        if CbFormat.ItemIndex = 1 then ROpts.Major := 3 else ROpts.Major := 4;
+        ROpts.ChaCha20 := CbCipher.ItemIndex = 1;
+        ROpts.Kdf := TKdfKind(CbKdf.ItemIndex);
         F.ModalResult := mrOk;
       end);
     Result := F.ShowModal = mrOk;
@@ -993,6 +1088,7 @@ begin
       DbName := RName;
       Password := RPw;
       KeyFile := RKey;
+      Opts := ROpts;
     end;
     EdPw.Text := '';
     EdPw2.Text := '';

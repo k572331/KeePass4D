@@ -61,7 +61,7 @@ type
     FEntryPopup, FTreePopup: TPopupMenu;
     FPmEntry: array of TMenuItem;
     FPmGroup: array of TMenuItem;
-    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey: TMenuItem;
+    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
@@ -134,6 +134,7 @@ type
     procedure SaveClick(Sender: TObject);
     procedure SaveAsClick(Sender: TObject);
     procedure ChangeKeyClick(Sender: TObject);
+    procedure DbSettingsClick(Sender: TObject);
     procedure CloseClick(Sender: TObject);
     procedure ExitClick(Sender: TObject);
     procedure AddGroupClick(Sender: TObject);
@@ -167,7 +168,7 @@ implementation
 {$R *.dfm}
 
 uses
-  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit, OptionsUnit;
+  Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, DbSettingsUnit, PwGenUnit, OptionsUnit;
 
 function FindNode(Tree: TTreeView; G: TPwGroup): TTreeNode; forward;
 
@@ -626,6 +627,7 @@ begin
   FMiSave := AddMenuItem(M, '&Save', SaveClick, ShortCut(Ord('S'), [ssCtrl]));
   FMiSaveAs := AddMenuItem(M, 'Save &as...', SaveAsClick, ShortCut(Ord('S'), [ssCtrl, ssShift]));
   FMiChangeKey := AddMenuItem(M, 'Change &master key...', ChangeKeyClick, ShortCut(Ord('M'), [ssCtrl, ssShift]));
+  FMiDbSettings := AddMenuItem(M, 'Database &settings...', DbSettingsClick);
   AddMenuItem(M, '-', nil);
   FMiLock := AddMenuItem(M, '&Lock workspace', LockClick, ShortCut(Ord('L'), [ssCtrl]));
   FMiClose := AddMenuItem(M, '&Close database', CloseClick);
@@ -673,6 +675,7 @@ begin
   FMiSave.Enabled := Open;
   FMiSaveAs.Enabled := Open;
   FMiChangeKey.Enabled := Open;
+  FMiDbSettings.Enabled := Open;
   FMiClose.Enabled := Open;
   FMiLock.Enabled := Open or FLocked;
   FMiLock.Caption := IfThen(FLocked, '&Unlock workspace', '&Lock workspace');
@@ -874,16 +877,22 @@ end;
 procedure TMainForm.NewDatabaseClick(Sender: TObject);
 var
   DbName, Pw, Kf: string;
+  Opts: TNewDbOptions;
 begin
   if not ConfirmDiscard then Exit;
   Pw := '';
-  if not NewDatabaseDialog(Self, DbName, Pw, Kf) then
+  if not NewDatabaseDialog(Self, DbName, Pw, Kf, Opts) then
   begin
     WipeString(Pw);
     Exit;
   end;
   CloseDatabase;
   FKdbx.NewDatabase(DbName);
+  FKdbx.TargetMajor := Opts.Major;
+  FKdbx.UseChaCha20 := Opts.ChaCha20;
+  FKdbx.KdfKind := Opts.Kdf;
+  if Opts.Kdf = TKdfKind.AesKdf then
+    FKdbx.KdfRounds := 60000;
   FKdbx.MasterKeyChangedNow;
   FPassword := Pw;
   FKeyFile := Kf;
@@ -929,6 +938,16 @@ begin
   MarkDirty;
   MessageDlg('The master key was changed. Save the database to apply it to the file.',
     mtInformation, [mbOk], 0);
+end;
+
+procedure TMainForm.DbSettingsClick(Sender: TObject);
+begin
+  if not FKdbx.IsOpen then Exit;
+  if DatabaseSettingsDialog(Self, FKdbx) then
+  begin
+    MarkDirty;
+    UpdateUi;
+  end;
 end;
 
 procedure TMainForm.SaveAsClick(Sender: TObject);

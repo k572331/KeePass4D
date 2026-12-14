@@ -1,4 +1,4 @@
-"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
+﻿"""Generates KDBX 3.1 / 4.x test databases plus independent '.expected' dumps.
 
 Requires: pip install pykeepass pycryptodomex
 Usage:    python gen_kdbx.py <output dir>
@@ -269,9 +269,50 @@ def verify_keytest(d):
     return 0 if ok else 1
 
 
+def verify_settings(d):
+    """Database settings written by KdbxTest.SettingsTests (cipher, KDF, compression, metadata)."""
+    from pykeepass import PyKeePass
+    sdir = os.path.join(d, 'settings')
+    if not os.path.isdir(sdir):
+        print('SKIP settings (run KdbxTest.exe <dir> first)')
+        return 0
+    bad = 0
+    # file -> (version major, cipher, kdf, compression)
+    want = {'settings_0.kdbx': (4, 'aes256', 'aeskdf', 'gzip'),
+            'settings_1.kdbx': (4, 'chacha20', 'argon2', 'none'),
+            'settings_2.kdbx': (4, 'chacha20', 'argon2id', 'gzip'),
+            'settings_v3.kdbx': (3, 'aes256', 'aeskdf', None)}
+    for fn, (major, cipher, kdf, comp) in want.items():
+        try:
+            kp = PyKeePass(os.path.join(sdir, fn), password='pw')
+            hdr = kp.kdbx.header.value.dynamic_header
+            comp_got = 'gzip' if hdr.compression_flags.data.compression else 'none'
+            if major == 4:
+                from pykeepass.kdbx_parsing.kdbx4 import kdf_uuids
+                kd = hdr.kdf_parameters.data.dict
+                kdf_got = [k for k, v in kdf_uuids.items() if v == kd['$UUID'].value][0]
+            else:
+                kdf_got = 'aeskdf'
+            ok = kp.version[0] == major and kp.encryption_algorithm == cipher and kdf_got == kdf
+            if comp is not None:
+                ok = ok and comp_got == comp
+            if fn != 'settings_v3.kdbx':
+                root = kp.tree.getroot().find('Meta')
+                ok = ok and root.findtext('DatabaseName') == 'My DB' \
+                    and root.findtext('DefaultUserName') == 'alice' \
+                    and root.findtext('HistoryMaxItems') == '7' \
+                    and root.findtext('RecycleBinEnabled') == 'True'
+        except Exception as ex:
+            ok = False
+            print(repr(ex))
+        print('%s settings/%s' % ('OK  ' if ok else 'FAIL', fn))
+        bad += 0 if ok else 1
+    return bad
+
+
 def verify(d):
     from pykeepass import PyKeePass
-    bad = verify_keytest(d)
+    bad = verify_keytest(d) + verify_settings(d)
     wdir = os.path.join(d, 'written')
     n = 0
     for fn in sorted(os.listdir(wdir)):

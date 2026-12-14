@@ -29,6 +29,16 @@ type
 
   TMemoryProtection = set of TMemoryProtectionMode;
 
+  TKdfKind = (AesKdf, Argon2d, Argon2id);
+
+/// Number of AES-KDF rounds that take about TargetMs milliseconds on this machine.
+function CalibrateAesRounds(TargetMs: Cardinal = 1000): UInt64;
+/// Argon2 iteration count (>= 1) for about TargetMs milliseconds with the given
+/// memory (bytes) and parallelism.
+function CalibrateArgon2Iterations(Kind: TKdfKind; Memory: UInt64; Parallelism: UInt32;
+  TargetMs: Cardinal = 1000): UInt64;
+
+type
   TKdbxFile = class
   private
     FStream: TStream;
@@ -45,6 +55,10 @@ type
     FMasterSeed: TBytes;
     FTransformSeed: TBytes;
     FTransformRounds: UInt64;
+    FArgonParallelism: UInt32;
+    FArgonMemory: UInt64;
+    FArgonIterations: UInt64;
+    FArgonVersion: UInt32;
     FEncryptionIV: TBytes;
     FProtectedStreamKey: TBytes;
     FStreamStartBytes: TBytes;
@@ -138,6 +152,11 @@ type
     procedure SetUseGZip(const Value: Boolean);
     function GetUseArgon2: Boolean;
     procedure SetUseArgon2(const Value: Boolean);
+    function GetKdfKind: TKdfKind;
+    procedure SetKdfKind(const Value: TKdfKind);
+    procedure SetKdfRounds(const Value: UInt64);
+    function GetTargetMajor: Integer;
+    procedure SetTargetMajor(const Value: Integer);
 
   public
     property Generator: string read GetGenerator write SetGenerator;
@@ -177,6 +196,16 @@ type
     property UseChaCha20: Boolean read GetUseChaCha20 write SetUseChaCha20;
     property UseGZip: Boolean read GetUseGZip write SetUseGZip;
     property UseArgon2: Boolean read GetUseArgon2 write SetUseArgon2;
+    /// Key derivation function and its parameters (used by the next save).
+    property KdfKind: TKdfKind read GetKdfKind write SetKdfKind;
+    property KdfRounds: UInt64 read FTransformRounds write SetKdfRounds;
+    property Argon2Iterations: UInt64 read FArgonIterations write FArgonIterations;
+    /// Argon2 memory in bytes.
+    property Argon2Memory: UInt64 read FArgonMemory write FArgonMemory;
+    property Argon2Parallelism: UInt32 read FArgonParallelism write FArgonParallelism;
+    /// KDBX major version for the next save (3 or 4). 3 is only written when the
+    /// cipher is AES-256 and the KDF is AES-KDF, otherwise 4.1 is written.
+    property TargetMajor: Integer read GetTargetMajor write SetTargetMajor;
 
     constructor Create; overload;
     constructor Create(const APassword: string; Stream: TStream; AOwnsStream: Boolean = False); overload;
@@ -225,7 +254,7 @@ uses
   KeePassLib.Wincrypt, System.Security.Cryptography,
   KeePassLib.Keys, KeePassLib.Argon2, System.ZLib,
   Xml.XmlDoc, Xml.XmlDom, Xml.XmlIntf, System.Variants, System.DateUtils,
-  Vcl.GraphUtil, System.NetEncoding, System.StrUtils;
+  Vcl.GraphUtil, System.NetEncoding, System.StrUtils, System.Diagnostics;
 
 const
   kfEndOfHeader = 0;
@@ -683,6 +712,10 @@ begin
   FTransformSeed := nil;
 
   FTransformRounds := 6000;
+  FArgonParallelism := 2;
+  FArgonMemory := UInt64(64) * 1024 * 1024;
+  FArgonIterations := 2;
+  FArgonVersion := Argon2Version13;
 
   WipeBytes(FEncryptionIV);
   FEncryptionIV := nil;
@@ -1421,7 +1454,14 @@ begin
           raise EKdbxError.Create('Invalid KDF parameter "R".');
       end
       else if (KdfHex <> UuidKdfArgon2d) and (KdfHex <> UuidKdfArgon2id) then
-        raise EKdbxError.Create('Unsupported key derivation function.');
+        raise EKdbxError.Create('Unsupported key derivation function.')
+      else
+      begin
+        FArgonParallelism := UInt32(DictUInt64(KdfDict, 'P', 4, FArgonParallelism, False));
+        FArgonMemory := DictUInt64(KdfDict, 'M', 8, FArgonMemory, False);
+        FArgonIterations := DictUInt64(KdfDict, 'I', 8, FArgonIterations, False);
+        FArgonVersion := UInt32(DictUInt64(KdfDict, 'V', 4, FArgonVersion, False));
+      end;
     finally
       KdfDict.Free;
     end;
@@ -1514,12 +1554,20 @@ end;
 
 procedure TKdbxFile.SetRecycleBinEnabled(const Value: Boolean);
 begin
-  FRecycleBinEnabled := Value;
+  if Value <> FRecycleBinEnabled then
+  begin
+    FRecycleBinEnabled := Value;
+    FRecycleBinChanged := NowUtc;
+  end;
 end;
 
 procedure TKdbxFile.SetRecycleBinUUID(const Value: TGUID);
 begin
-  FRecycleBinUUID := Value;
+  if not IsEqualGUID(Value, FRecycleBinUUID) then
+  begin
+    FRecycleBinUUID := Value;
+    FRecycleBinChanged := NowUtc;
+  end;
 end;
 
 procedure TKdbxFile.SetMemoryProtection(const Value: TMemoryProtection);
@@ -2421,22 +2469,13 @@ begin
     end
     else
     begin
-      Par := 2;
-      Mem := Argon2DefaultMemory;
-      Iter := 2;
-      Ver := Argon2Version13;
-      if Length(FKdfParams) > 0 then
-      begin
-        Old := ParseVariantDict(FKdfParams);
-        try
-          Par := UInt32(DictUInt64(Old, 'P', 4, Par, False));
-          Mem := DictUInt64(Old, 'M', 8, Mem, False);
-          Iter := DictUInt64(Old, 'I', 8, Iter, False);
-          Ver := UInt32(DictUInt64(Old, 'V', 4, Ver, False));
-        finally
-          Old.Free;
-        end;
-      end;
+      Par := FArgonParallelism;
+      Mem := FArgonMemory;
+      Iter := FArgonIterations;
+      Ver := FArgonVersion;
+      if (Par < 1) or (Par > $FFFFFF) or (Mem < 8 * 1024) or (Mem > UInt64(4) * 1024 * 1024 * 1024) or
+         (Iter < 1) or (Iter > $FFFFFFFF) then
+        raise EKdbxError.Create('Invalid Argon2 parameters (iterations, memory or parallelism).');
       PutVariant(Buf, 66, 'S', RandomBytes(32));
       PutVariant(Buf, 4, 'P', U32Bytes(Par));
       PutVariant(Buf, 5, 'M', U64Bytes(Mem));
@@ -2722,6 +2761,101 @@ end;
 procedure TKdbxFile.MasterKeyChangedNow;
 begin
   FMasterKeyChanged := NowUtc;
+end;
+
+function CalibrateAesRounds(TargetMs: Cardinal): UInt64;
+var
+  SW: TStopwatch;
+  Key, Seed: TBytes;
+  N: UInt64;
+  Ms: Double;
+begin
+  Key := RandomBytes(32);
+  Seed := RandomBytes(32);
+  N := 20000;
+  repeat
+    SW := TStopwatch.StartNew;
+    AesKdfTransform(Key, Seed, N);
+    SW.Stop;
+    Ms := SW.Elapsed.TotalMilliseconds;
+    if Ms >= 100 then
+      Break;
+    N := N * 2;
+  until N > UInt64(1) shl 40;
+  if Ms < 1 then
+    Ms := 1;
+  Result := Round(N * (TargetMs / Ms));
+  if Result < 1 then
+    Result := 1;
+end;
+
+function CalibrateArgon2Iterations(Kind: TKdfKind; Memory: UInt64; Parallelism: UInt32;
+  TargetMs: Cardinal): UInt64;
+var
+  SW: TStopwatch;
+  Pw, Salt: TBytes;
+  Ms: Double;
+begin
+  Pw := RandomBytes(32);
+  Salt := RandomBytes(32);
+  SW := TStopwatch.StartNew;
+  if Kind = TKdfKind.Argon2id then
+    Argon2Hash(Pw, Salt, nil, nil, Parallelism, Memory div 1024, 1, Argon2Version13, 32, Argon2TypeID)
+  else
+    Argon2Hash(Pw, Salt, nil, nil, Parallelism, Memory div 1024, 1, Argon2Version13, 32, Argon2TypeD);
+  SW.Stop;
+  Ms := SW.Elapsed.TotalMilliseconds;
+  if Ms < 1 then
+    Ms := 1;
+  Result := Round(TargetMs / Ms);
+  if Result < 1 then
+    Result := 1;
+end;
+
+function TKdbxFile.GetKdfKind: TKdfKind;
+var
+  Hex: string;
+begin
+  Hex := FKdfUuid.ToHex;
+  if Hex = UuidKdfAes then
+    Result := TKdfKind.AesKdf
+  else if Hex = UuidKdfArgon2id then
+    Result := TKdfKind.Argon2id
+  else
+    Result := TKdfKind.Argon2d;
+end;
+
+procedure TKdbxFile.SetKdfKind(const Value: TKdfKind);
+begin
+  case Value of
+    TKdfKind.AesKdf: FKdfUuid := TPwUuid.FromHex(UuidKdfAes);
+    TKdfKind.Argon2d: FKdfUuid := TPwUuid.FromHex(UuidKdfArgon2d);
+  else
+    FKdfUuid := TPwUuid.FromHex(UuidKdfArgon2id);
+  end;
+end;
+
+procedure TKdbxFile.SetKdfRounds(const Value: UInt64);
+begin
+  if Value < 1 then
+    raise EKdbxError.Create('The AES-KDF round count must be at least 1.');
+  FTransformRounds := Value;
+end;
+
+function TKdbxFile.GetTargetMajor: Integer;
+begin
+  if FVersion = 0 then
+    Result := 4
+  else
+    Result := FVersion shr 16;
+end;
+
+procedure TKdbxFile.SetTargetMajor(const Value: Integer);
+begin
+  if Value = 3 then
+    FVersion := $00030001
+  else
+    FVersion := $00040001;
 end;
 
 function TKdbxFile.GetUseChaCha20: Boolean;

@@ -1,4 +1,4 @@
-program KdbxTest;
+﻿program KdbxTest;
 
 {$APPTYPE CONSOLE}
 
@@ -360,6 +360,85 @@ begin
   end;
 end;
 
+// Database settings (cipher, KDF + parameters, compression, metadata) survive a save/load round trip.
+procedure SettingsTests(const Dir: string; var Failed: Integer);
+var
+  K, K2: TKdbxFile;
+  Fn: string;
+  Kind: TKdfKind;
+  Bin: TGUID;
+  N: UInt64;
+begin
+  ForceDirectories(TPath.Combine(Dir, 'settings'));
+  K := TKdbxFile.Create;
+  K2 := TKdbxFile.Create;
+  try
+    for Kind := Low(TKdfKind) to High(TKdfKind) do
+    begin
+      Fn := TPath.Combine(TPath.Combine(Dir, 'settings'), 'settings_' + IntToStr(Ord(Kind)) + '.kdbx');
+      K.NewDatabase('Settings');
+      K.Name := 'My DB';
+      K.Description.Text := 'Some description';
+      K.DefaultUserName := 'alice';
+      K.UseChaCha20 := Kind <> TKdfKind.AesKdf;
+      K.UseGZip := Kind <> TKdfKind.Argon2d;
+      K.KdfKind := Kind;
+      K.HistoryMaxItems := 7;
+      K.HistoryMaxSize := 3 * 1024 * 1024;
+      K.RecycleBinEnabled := True;
+      CreateGUID(Bin);
+      K.RecycleBinUUID := Bin;
+      if Kind = TKdfKind.AesKdf then
+        K.KdfRounds := 12345
+      else
+      begin
+        K.Argon2Iterations := 3;
+        K.Argon2Memory := 8 * 1024 * 1024;
+        K.Argon2Parallelism := 3;
+      end;
+      K.SaveToFile('pw', Fn);
+      K2.LoadFromFile('pw', Fn);
+      Check(Failed, (K2.Name = 'My DB') and (Trim(K2.Description.Text) = 'Some description') and
+        (K2.DefaultUserName = 'alice'), 'settings roundtrip: metadata ' + IntToStr(Ord(Kind)));
+      Check(Failed, (K2.UseChaCha20 = (Kind <> TKdfKind.AesKdf)) and
+        (K2.UseGZip = (Kind <> TKdfKind.Argon2d)) and (K2.KdfKind = Kind),
+        'settings roundtrip: cipher/compression/KDF ' + IntToStr(Ord(Kind)));
+      Check(Failed, (K2.HistoryMaxItems = 7) and (K2.HistoryMaxSize = 3 * 1024 * 1024) and
+        K2.RecycleBinEnabled and IsEqualGUID(K2.RecycleBinUUID, Bin),
+        'settings roundtrip: history/recycle bin ' + IntToStr(Ord(Kind)));
+      if Kind = TKdfKind.AesKdf then
+        Check(Failed, (K2.KdfRounds = 12345) and (K2.TargetMajor = 4), 'settings roundtrip: AES-KDF rounds')
+      else
+        Check(Failed, (K2.Argon2Iterations = 3) and (K2.Argon2Memory = 8 * 1024 * 1024) and
+          (K2.Argon2Parallelism = 3), 'settings roundtrip: Argon2 params');
+    end;
+
+    // KDBX 3.1 target: AES-256 + AES-KDF
+    Fn := TPath.Combine(TPath.Combine(Dir, 'settings'), 'settings_v3.kdbx');
+    K.NewDatabase('V3');
+    K.TargetMajor := 3;
+    K.UseChaCha20 := False;
+    K.KdfKind := TKdfKind.AesKdf;
+    K.KdfRounds := 5000;
+    K.SaveToFile('pw', Fn);
+    K2.LoadFromFile('pw', Fn);
+    Check(Failed, (K2.Version = $00030001) and (K2.KdfRounds = 5000) and not K2.VersionUpgraded,
+      'settings: KDBX 3.1 roundtrip');
+    K2.TargetMajor := 4;
+    K2.SaveToFile('pw', Fn + '.up');
+    K2.LoadFromFile('pw', Fn + '.up');
+    Check(Failed, K2.Version = $00040001, 'settings: 3.1 -> 4.1 via TargetMajor');
+
+    N := CalibrateAesRounds(50);
+    Check(Failed, N >= 1, 'calibration AES-KDF returns rounds');
+    N := CalibrateArgon2Iterations(TKdfKind.Argon2id, 1024 * 1024, 2, 50);
+    Check(Failed, N >= 1, 'calibration Argon2 returns iterations');
+  finally
+    K2.Free;
+    K.Free;
+  end;
+end;
+
 // Regression: saving over an existing file used to fail with OS error 183.
 procedure SaveOverwriteTests(var Failed: Integer);
 var
@@ -543,6 +622,7 @@ begin
     EditTests(Dir, Failed);
     ExtrasTests(Dir, Failed);
     UpgradeTests(Dir, Failed);
+    SettingsTests(Dir, Failed);
     SaveOverwriteTests(Failed);
   except
     on E: Exception do

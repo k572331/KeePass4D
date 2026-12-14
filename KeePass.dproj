@@ -123,6 +123,7 @@
         <DCCReference Include="KeePassLib\KeePassLib.Model.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Keys.pas"/>
         <DCCReference Include="Forms\EditUnit.pas"/>
+        <DCCReference Include="Forms\DbSettingsUnit.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Search.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Undo.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.PwGen.pas"/>
