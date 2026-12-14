@@ -1,4 +1,4 @@
-{   This file is part of KeePass4D.                                       
+﻿{   This file is part of KeePass4D.                                       
 
     KeePass4D is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -24,7 +24,8 @@ uses
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
   System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search,
-  KeePassSettings, KeePassLib.Undo, KeePassLib.FileGuard;
+  KeePassSettings, KeePassLib.Undo,   KeePassLib.FileGuard,
+    KeePassLib.EntryList, KeePassLib.Move, EntryListUi;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
@@ -69,6 +70,10 @@ type
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
     FEntries: TListView;
+    FColView: TEntryListController;
+    FDragEntry: TPwEntry;
+    FDragGroup: TPwGroup;
+    FDragStart: TPoint;
     FPages: TPageControl;
     FEdTitle, FEdUser, FEdPassword, FEdUrl: TEdit;
     FMemoNotes: TMemo;
@@ -97,6 +102,12 @@ type
     procedure HistRestoreClick(Sender: TObject);
     procedure HistDeleteClick(Sender: TObject);
     procedure HistDeleteAllClick(Sender: TObject);
+    procedure ColumnsChanged(Sender: TObject);
+    procedure DragMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure DragMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure DragEnded(Sender, Target: TObject; X, Y: Integer);
+    procedure TreeDragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
+    procedure TreeDragDrop(Sender, Source: TObject; X, Y: Integer);
     procedure LockClick(Sender: TObject);
     procedure OptionsClick(Sender: TObject);
     procedure LockTimerTick(Sender: TObject);
@@ -287,10 +298,16 @@ begin
   FEntries.RowSelect := True;
   FEntries.HideSelection := False;
   FEntries.OnSelectItem := EntrySelect;
-  with FEntries.Columns.Add do begin Caption := 'Title'; Width := 160; end;
-  with FEntries.Columns.Add do begin Caption := 'User name'; Width := 120; end;
-  with FEntries.Columns.Add do begin Caption := 'URL'; Width := 180; end;
-  with FEntries.Columns.Add do begin Caption := 'Modified'; Width := 130; end;
+  FEntries.OnMouseMove := DragMouseMove;
+  FEntries.OnMouseUp := DragMouseUp;
+  FEntries.OnEndDrag := DragEnded;
+  FTree.OnMouseMove := DragMouseMove;
+  FTree.OnMouseUp := DragMouseUp;
+  FTree.OnEndDrag := DragEnded;
+  FTree.OnDragOver := TreeDragOver;
+  FTree.OnDragDrop := TreeDragDrop;
+  FColView := TEntryListController.Create(FEntries,
+    TColumnConfig.FromString(FSettings.EntryColumns), ColumnsChanged);
   FEntries.OnDblClick := EditEntryClick;
 
   Splitter := TSplitter.Create(Self);
@@ -469,25 +486,114 @@ begin
 end;
 
 procedure TMainForm.FillEntryList(Items: TList<TPwEntry>);
-var
-  E: TPwEntry;
-  Item: TListItem;
 begin
   FEntries.Items.BeginUpdate;
   try
-    FEntries.Items.Clear;
     ShowEntry(nil);
-    for E in Items do
-    begin
-      Item := FEntries.Items.Add;
-      Item.Caption := E.Title;
-      Item.SubItems.Add(E.UserName);
-      Item.SubItems.Add(E.URL);
-      Item.SubItems.Add(FormatTime(E.Times.LastModificationTime));
-      Item.Data := E;
-    end;
+    FColView.Fill(Items);
   finally
     FEntries.Items.EndUpdate;
+  end;
+end;
+
+procedure TMainForm.ColumnsChanged(Sender: TObject);
+begin
+  FSettings.EntryColumns := FColView.Config.ToString;
+  try
+    FSettings.SaveToFile(SettingsFileName);
+  except
+    // Column layout is not worth interrupting the user.
+  end;
+end;
+
+procedure TMainForm.DragMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+begin
+  if not (ssLeft in Shift) then Exit;
+  if (Abs(X - FDragStart.X) < Mouse.DragThreshold) and (Abs(Y - FDragStart.Y) < Mouse.DragThreshold) then
+    Exit;
+  if (Sender = FEntries) and (FDragEntry <> nil) and not FEntries.Dragging then
+    FEntries.BeginDrag(True)
+  else if (Sender = FTree) and (FDragGroup <> nil) and not FTree.Dragging then
+    FTree.BeginDrag(True);
+end;
+
+procedure TMainForm.DragMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+  X, Y: Integer);
+begin
+  FDragEntry := nil;
+  FDragGroup := nil;
+end;
+
+procedure TMainForm.DragEnded(Sender, Target: TObject; X, Y: Integer);
+begin
+  FDragEntry := nil;
+  FDragGroup := nil;
+  FTree.DropTarget := nil;
+end;
+
+procedure TMainForm.TreeDragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState;
+  var Accept: Boolean);
+var
+  Node: TTreeNode;
+  Target: TPwGroup;
+begin
+  Accept := False;
+  Node := FTree.GetNodeAt(X, Y);
+  if (Node <> nil) and (Node.Data <> nil) then
+  begin
+    Target := TPwGroup(Node.Data);
+    if Source = FEntries then
+      Accept := (FDragEntry <> nil) and ((GetKeyState(VK_CONTROL) < 0) or CanMoveEntryTo(FDragEntry, Target))
+    else if Source = FTree then
+      Accept := CanMoveGroupTo(FDragGroup, Target);
+  end;
+  if Accept then FTree.DropTarget := Node else FTree.DropTarget := nil;
+end;
+
+procedure TMainForm.TreeDragDrop(Sender, Source: TObject; X, Y: Integer);
+var
+  Node: TTreeNode;
+  Target: TPwGroup;
+  Items: TList<TPwEntry>;
+  Copy: Boolean;
+  Done: Integer;
+begin
+  Node := FTree.GetNodeAt(X, Y);
+  FTree.DropTarget := nil;
+  if (Node = nil) or (Node.Data = nil) then Exit;
+  Target := TPwGroup(Node.Data);
+  if (Source = FEntries) and (FDragEntry <> nil) then
+  begin
+    Copy := GetKeyState(VK_CONTROL) < 0;
+    Items := TList<TPwEntry>.Create;
+    try
+      Items.Add(FDragEntry);
+      PushUndo(IfThen(Copy, 'Copy entry', 'Move entry'));
+      if Copy then Done := CopyEntriesTo(Target, Items) else Done := MoveEntriesTo(Target, Items);
+    finally
+      Items.Free;
+    end;
+    if Done = 0 then
+    begin
+      DiscardUndo;
+      Exit;
+    end;
+    ShowGroup(nil);
+    MarkDirty;
+  end
+  else if (Source = FTree) and (FDragGroup <> nil) then
+  begin
+    PushUndo('Move group');
+    if not MoveGroupTo(Target, FDragGroup) then
+    begin
+      DiscardUndo;
+      Exit;
+    end;
+    Target := FDragGroup;
+    FDragGroup := nil;
+    FillTree;
+    FTree.Selected := FindNode(FTree, Target);
+    MarkDirty;
   end;
 end;
 
@@ -1301,9 +1407,15 @@ procedure TMainForm.TreeMouseDown(Sender: TObject; Button: TMouseButton; Shift: 
 var
   Node: TTreeNode;
 begin
-  if Button <> mbRight then Exit;
+  FDragEntry := nil;
+  FDragGroup := nil;
   Node := FTree.GetNodeAt(X, Y);
-  if Node <> nil then FTree.Selected := Node;
+  if (Button = mbLeft) and (Node <> nil) and (Node.Data <> nil) and FKdbx.IsOpen and not FLocked then
+  begin
+    FDragGroup := TPwGroup(Node.Data);
+    FDragStart := Point(X, Y);
+  end;
+  if (Button = mbRight) and (Node <> nil) then FTree.Selected := Node;
 end;
 
 procedure TMainForm.EntriesMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
@@ -1311,8 +1423,15 @@ procedure TMainForm.EntriesMouseDown(Sender: TObject; Button: TMouseButton; Shif
 var
   Item: TListItem;
 begin
-  if Button <> mbRight then Exit;
+  FDragEntry := nil;
+  FDragGroup := nil;
   Item := FEntries.GetItemAt(X, Y);
+  if (Button = mbLeft) and (Item <> nil) and FKdbx.IsOpen and not FLocked then
+  begin
+    FDragEntry := TPwEntry(Item.Data);
+    FDragStart := Point(X, Y);
+  end;
+  if Button <> mbRight then Exit;
   if Item <> nil then
   begin
     Item.Selected := True;
@@ -1837,6 +1956,7 @@ end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
 begin
+  FColView.Free;
   FKdbx.Free;
   FUndo.Free;
 end;

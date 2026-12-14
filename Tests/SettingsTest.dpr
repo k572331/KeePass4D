@@ -1,4 +1,4 @@
-program SettingsTest;
+﻿program SettingsTest;
 
 {$APPTYPE CONSOLE}
 
@@ -78,6 +78,10 @@ begin
   S.SaveToFile(F);
   L.LoadFromFile(F);
   Check(L.LastDatabase = '', 'last database not persisted when disabled');
+  S.EntryColumns := 'Title:1:160,Uuid:1:220|Modified:D';
+  S.SaveToFile(F);
+  L.LoadFromFile(F);
+  Check(L.EntryColumns = S.EntryColumns, 'entry columns roundtrip');
 
   TFile.Delete(F);
   if Fails = 0 then Writeln('SettingsTest: OK') else Writeln('SettingsTest: ', Fails, ' failure(s)');

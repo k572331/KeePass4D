@@ -16,6 +16,7 @@ reads and writes KDBX 3/4 databases and the UI covers basic database editing.
   protected strings, custom icons, custom data, deleted objects, auto-type settings
 - **XML:** Meta and Root parsing, including protected value decryption
 - **Undo / redo:** Edit > Undo / Redo (Ctrl+Z / Ctrl+Y) for group/entry add, edit, delete, move, duplicate and attachment changes (50 steps; cleared when the database is closed, locked or reloaded; not interactively tested; logic covered by `UndoTest`)
+- **Entry list:** configurable columns (right click on the header or "Configure columns..."), resizable, click-to-sort with arrow, layout saved in `KeePass4D.ini`; drag and drop of an entry onto a group (Ctrl = copy) and of groups onto groups, each one undo step (single selection only; not interactively tested; logic covered by `EntryListTest`)
 - **Master key:** password and/or key file (XML v1/v2 with hash check, 32-byte raw, 64-char hex, any file via SHA-256)
 - **Editing UI:** File > New database (Argon2d + AES, password and/or existing key file), Save / Save as, dirty tracking with prompt on close/open/new; add/edit/delete/move groups and entries (title, user name, password with show/hide, URL, notes, custom fields, expiry, icon), attachments add/remove/save as; deleting moves to the recycle bin (permanent delete inside it); editing an entry creates a history entry and updates modification times like KeePass 2.62 (not interactively tested by the author of this change; model logic covered by `KdbxTest`)
 - **File safety and history:** File > Recent files and optional auto-open of the last database; saving warns when the file was changed externally (Overwrite / Save as / Cancel) and can keep a `.bak` of the previous file (Tools > Options > Files); History tab can view, restore and delete old versions, all undoable (UI not interactively tested; logic covered by `FileGuardTest`, `UndoTest`, `KdbxTest`)
@@ -32,7 +33,7 @@ reads and writes KDBX 3/4 databases and the UI covers basic database editing.
 - Writer keeps the loaded KDBX version: 3.x is written as 3.1 (AES-256 + AES-KDF + Salsa20 only; if ChaCha20 or Argon2 was chosen the file is upgraded to 4.1 and a hint is shown), 4.0/4.1 are kept, new databases are 4.1. Unknown Meta/Root/Group/Entry XML elements, group tags, previous parent group, quality check, public custom data and a pure black Meta colour are preserved; not preserved: unknown children of Times/AutoType and Meta custom data modification times; saving from the UI (File > Save / Save as) uses the password and key file entered at open/new, kept in memory only until the database is closed
 - No Windows user account key component
 - No ArcFour inner stream (legacy)
-- No drag and drop, undo, regex/XPath search, pattern-based generator, TOTP, auto-type, import/export or plugins (roadmap in `TODO.md`)
+- No multi-select drag and drop or file drops, regex/XPath search, pattern-based generator, TOTP, auto-type, import/export or plugins (roadmap in `TODO.md`)
 
 See `TODO.md` and `ChangeLog.md`.
 
@@ -55,6 +56,7 @@ build.cmd PwGenTest
 build.cmd SearchTest
 build.cmd KeyTest
 build.cmd UndoTest
+build.cmd EntryListTest
 out\CryptoTest.exe
 out\KeyTest.exe C:\Temp\kdbx
 out\PwGenTest.exe
@@ -77,6 +79,8 @@ Status: `CryptoTest` (exit 0; compare its output with `python crypto_ref.py`) an
 | `KeePassLib\KeePassLib.pas` | `TKdbxFile`: header, key derivation, payload decryption, XML parsing |
 | `KeePassLib\KeePassLib.Model.pas` | Database, group, entry data model |
 | `KeePassLib\KeePassLib.Search.pas`, `KeePassLib.PwGen.pas` | Entry search, password generator |
+| `KeePassLib\KeePassLib.EntryList.pas`, `KeePassLib.Move.pas` | Entry list columns/sorting, drag and drop move/copy logic |
+| `Forms\EntryListUi.pas`, `Forms\ColumnsUnit.pas` | Entry list column handling (header menu, sort arrow), column dialog |
 | `Forms\PwGenUnit.pas` | Generator and Find dialogs |
 | `KeePassLib\KeePassLib.Crypto.pas` | Salsa20, ChaCha20, HMAC, AES-KDF |
 | `KeePassLib\KeePassLib.Argon2.pas` | Argon2 and BLAKE2b |

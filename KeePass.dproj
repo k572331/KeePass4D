@@ -125,6 +125,10 @@
         <DCCReference Include="Forms\EditUnit.pas"/>
         <DCCReference Include="Forms\DbSettingsUnit.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Search.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.EntryList.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Move.pas"/>
+        <DCCReference Include="Forms\ColumnsUnit.pas"/>
+        <DCCReference Include="Forms\EntryListUi.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Undo.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.PwGen.pas"/>
         <DCCReference Include="Forms\PwGenUnit.pas"/>

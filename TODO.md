@@ -37,12 +37,12 @@ Status: **done** / **partial** / **open**.
 | TOTP / HMAC-OTP (KeePass 2.62 entry fields) | open |
 | Auto-Type (global hotkey, sequences, window matching) | open |
 | Field references (`{REF:...}`) and placeholders | open |
-| Column selection, sorting, resizable/optional columns in the entry list | open |
+| Column selection, sorting, resizable/optional columns in the entry list | done (header menu/dialog, sort arrows, persisted in INI; reordering columns by dragging not supported; UI not interactively tested) |
 | Entry templates | open |
 | Tags editing, entry colours, expiry overview, quick searches (expired, soon expiring) | partial |
 | Pattern-based password generator, profiles, quality estimation in dialogs | partial |
 | Regex / XPath search, search in history | open |
-| Drag and drop (entries, groups, files) | open |
+| Drag and drop (entries, groups, files) | partial (single entry list -> group moves/Ctrl copies, group -> group, with undo; multi-select and file drops open; UI not interactively tested) |
 | Multi-select and bulk edit of entries | open |
 | Password quality bar in entry editor | open |
 
@@ -61,5 +61,5 @@ Status: **done** / **partial** / **open**.
 
 ## Tests
 
-* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`
+* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`, `EntryListTest`
 * Open: automated test runner script, interactive UI tests (dialogs/context menus not tested by hand), CI

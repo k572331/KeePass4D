@@ -1,4 +1,4 @@
-{   This file is part of KeePass4D.
+﻿{   This file is part of KeePass4D.
 
     KeePass4D is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -33,6 +33,7 @@ type
     LastDatabase: string;
     procedure AddRecentFile(const FileName: string);
     procedure RemoveRecentFile(const FileName: string);
+    EntryColumns: string;          // entry list columns/sort (see KeePassLib.EntryList); '' = defaults
     class function Default: TAppSettings; static;
     procedure Normalize;
     procedure LoadFromFile(const FileName: string);
@@ -55,6 +56,7 @@ uses
 const
   SecSecurity = 'Security';
   SecFiles = 'Files';
+  SecEntryList = 'EntryList';
 
 class function TAppSettings.Default: TAppSettings;
 begin
@@ -68,6 +70,7 @@ begin
   Result.OpenLastOnStart := False;
   Result.BackupOnSave := False;
   Result.LastDatabase := '';
+  Result.EntryColumns := '';
 end;
 
 procedure TAppSettings.Normalize;
@@ -134,6 +137,7 @@ begin
         Inc(N);
       end;
     end;
+    EntryColumns := Ini.ReadString(SecEntryList, 'Columns', EntryColumns);
   finally
     Ini.Free;
   end;
@@ -163,6 +167,7 @@ begin
         Ini.WriteString(SecFiles, 'Recent' + IntToStr(I), RecentFiles[I])
       else
         Ini.DeleteKey(SecFiles, 'Recent' + IntToStr(I));
+    Ini.WriteString(SecEntryList, 'Columns', EntryColumns);
   finally
     Ini.Free;
   end;
