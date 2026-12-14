@@ -44,8 +44,9 @@ var
     Result := TLabel.Create(Dlg);
     Result.Parent := Tab;
     Result.Caption := Caption;
-    Result.AutoSize := True;
-    Result.SetBounds(X, Y, 100, 15);
+    Result.AutoSize := False;
+    Result.WordWrap := False;
+    Result.SetBounds(X, Y, Tab.ClientWidth - 2 * X, 15);
   end;
 
   function AddSpin(Lbl: TLabel; Y, Max, Value: Integer; out Ud: TUpDown): TEdit;
