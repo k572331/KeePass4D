@@ -520,8 +520,8 @@ end;
 procedure TMainForm.DragMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
   X, Y: Integer);
 begin
-  FDragEntry := nil;
-  FDragGroup := nil;
+  // BeginDrag sends a synthetic WM_LBUTTONUP, so the drag candidate must survive this event;
+  // it is reset by the next mouse down and by OnEndDrag.
 end;
 
 procedure TMainForm.DragEnded(Sender, Target: TObject; X, Y: Integer);
