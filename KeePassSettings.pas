@@ -31,9 +31,9 @@ type
     OpenLastOnStart: Boolean;      // offer to open the last database at startup
     BackupOnSave: Boolean;         // keep the previous file as .bak when saving
     LastDatabase: string;
+    EntryColumns: string;          // entry list columns/sort (see KeePassLib.EntryList); '' = defaults
     procedure AddRecentFile(const FileName: string);
     procedure RemoveRecentFile(const FileName: string);
-    EntryColumns: string;          // entry list columns/sort (see KeePassLib.EntryList); '' = defaults
     class function Default: TAppSettings; static;
     procedure Normalize;
     procedure LoadFromFile(const FileName: string);
