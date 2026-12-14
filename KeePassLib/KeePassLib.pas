@@ -43,6 +43,7 @@ type
   private
     FStream: TStream;
     FOwnsStream: Boolean;
+    FUserAccountKey: Boolean;
     FFileData: TBytes;
     FVersion: UInt32;
     FHeaderEnd: Integer;
@@ -206,6 +207,9 @@ type
     /// KDBX major version for the next save (3 or 4). 3 is only written when the
     /// cipher is AES-256 and the KDF is AES-KDF, otherwise 4.1 is written.
     property TargetMajor: Integer read GetTargetMajor write SetTargetMajor;
+    /// Windows user account (DPAPI) is part of the composite key. Kept across Close
+    /// so the same credentials can be used for a reload / save.
+    property UserAccountKey: Boolean read FUserAccountKey write FUserAccountKey;
 
     constructor Create; overload;
     constructor Create(const APassword: string; Stream: TStream; AOwnsStream: Boolean = False); overload;
@@ -1064,14 +1068,18 @@ end;
 
 function TKdbxFile.GetCompositeKey(const APassword, AKeyFile: string): TBytes;
 var
-  KeyData: TBytes;
+  KeyData, UserData: TBytes;
 begin
   if AKeyFile <> '' then
     KeyData := LoadKeyFile(AKeyFile);
+  if FUserAccountKey then
+    UserData := LoadUserAccountKey(False);
   try
-    Result := BuildCompositeKey(APassword, APassword <> '', KeyData, AKeyFile <> '');
+    Result := BuildCompositeKey(APassword, APassword <> '', KeyData, AKeyFile <> '',
+      UserData, FUserAccountKey);
   finally
     WipeBytes(KeyData);
+    WipeBytes(UserData);
   end;
 end;
 
@@ -1244,7 +1252,7 @@ begin
     FStream := Stream;
     FOwnsStream := AOwnsStream;
 
-    if (APassword = '') and (AKeyFile = '') then
+    if (APassword = '') and (AKeyFile = '') and not FUserAccountKey then
       raise EKdbxPasswordError.Create('Password and key file are empty!');
 
     Count := Stream.Size - Stream.Position;
@@ -2419,7 +2427,7 @@ var
 begin
   if not Assigned(Stream) then
     raise EArgumentNilException.Create('Output stream is nil!');
-  if (APassword = '') and (AKeyFile = '') then
+  if (APassword = '') and (AKeyFile = '') and not FUserAccountKey then
     raise EKdbxPasswordError.Create('Password and key file are empty!');
 
   if FDataCipherUuid.IsEmpty then

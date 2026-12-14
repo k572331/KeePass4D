@@ -29,6 +29,7 @@ type
     Major: Integer;
     ChaCha20: Boolean;
     Kdf: TKdfKind;
+    UserAccount: Boolean;
   end;
 
 /// Helpers shared by the code-built dialogs.
@@ -61,7 +62,8 @@ function CollectEntropyDialog(AOwner: TComponent; out Entropy: TBytes): Boolean;
 /// New password and/or key file for the open database; False on cancel.
 /// Requires the current credentials (verified through Verify) before a new key is accepted.
 function ChangeMasterKeyDialog(AOwner: TComponent; HasKeyFile: Boolean;
-  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string): Boolean;
+  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string;
+  var UserAccount: Boolean): Boolean;
 function AddAttachmentDialog(AOwner: TComponent; E: TPwEntry): Boolean;
 procedure SaveAttachmentDialog(AOwner: TComponent; E: TPwEntry; const Key: string);
 
@@ -871,19 +873,22 @@ begin
 end;
 
 function ChangeMasterKeyDialog(AOwner: TComponent; HasKeyFile: Boolean;
-  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string): Boolean;
+  Verify: TFunc<string, string, Boolean>; out Password, KeyFile: string;
+  var UserAccount: Boolean): Boolean;
 var
   F: TForm;
   EdCur, EdPw, EdPw2, EdKey, EdCurKey: TEdit;
-  ChkShow: TCheckBox;
+  ChkShow, ChkUser: TCheckBox;
   LblQ: TLabel;
   RPw, RKey: string;
+  RUser: Boolean;
 begin
+  RUser := UserAccount;
   Password := '';
   KeyFile := '';
   RPw := '';
   RKey := '';
-  F := NewDlg(AOwner, 'Change master key', 420, 330);
+  F := NewDlg(AOwner, 'Change master key', 420, 360);
   try
     AddLabel(F, 'Current password', 8, 10).Width := 92;
     EdCur := AddEdit(F, 100, 10, 310);
@@ -932,8 +937,15 @@ begin
         LblQ.Caption := Format('Quality: %.0f bits', [PasswordQualityBits(EdPw.Text)]);
       end).Click;
     EdKey := AddKeyFileRow(F, 190, 'New key file');
-    AddLabel(F, 'At least a password or a key file is required. The database is ' +
-      'saved with the new key on the next Save.', 8, 224).SetBounds(8, 227, 404, 40);
+    ChkUser := TCheckBox.Create(F);
+    ChkUser.Parent := F;
+    ChkUser.SetBounds(100, 222, 310, 20);
+    ChkUser.Caption := 'Windows user account';
+    ChkUser.Checked := UserAccount;
+    AddNote(F, 'At least a password, a key file or the Windows user account is required. ' +
+      'The user account key only works for this Windows account (and its profile) - ' +
+      'keep a backup of %APPDATA%\KeePass\ProtectedUserKey.bin. ' +
+      'The database is saved with the new key on the next Save.', 8, 252, 404);
     AddOkCancel(F,
       procedure
       begin
@@ -949,11 +961,22 @@ begin
           MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
           Exit;
         end;
-        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') then
+        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') and not ChkUser.Checked then
         begin
-          MessageDlg('Enter a password and/or choose a key file.', mtWarning, [mbOk], 0);
+          MessageDlg('Enter a password, choose a key file and/or use the Windows user account.', mtWarning, [mbOk], 0);
           Exit;
         end;
+        if ChkUser.Checked then
+        try
+          EnsureUserAccountKey;
+        except
+          on E: Exception do
+          begin
+            MessageDlg('Windows user account key error: ' + E.Message, mtError, [mbOk], 0);
+            Exit;
+          end;
+        end;
+        RUser := ChkUser.Checked;
         if Trim(EdKey.Text) <> '' then
         begin
           if not TFile.Exists(Trim(EdKey.Text)) then
@@ -983,6 +1006,7 @@ begin
     begin
       Password := RPw;
       KeyFile := RKey;
+      UserAccount := RUser;
     end;
     EdPw.Text := '';
     EdPw2.Text := '';
@@ -999,6 +1023,7 @@ var
   F: TForm;
   EdName, EdPw, EdPw2, EdKey: TEdit;
   CbFormat, CbCipher, CbKdf: TComboBox;
+  ChkUser: TCheckBox;
   Note: TLabel;
   RName, RPw, RKey: string;
   ROpts: TNewDbOptions;
@@ -1011,11 +1036,12 @@ begin
   Opts.Major := 4;
   Opts.ChaCha20 := False;
   Opts.Kdf := TKdfKind.Argon2d;
+  Opts.UserAccount := False;
   ROpts := Opts;
   RName := '';
   RPw := '';
   RKey := '';
-  F := NewDlg(AOwner, 'New database', 440, 350);
+  F := NewDlg(AOwner, 'New database', 440, 400);
   try
     AddLabel(F, 'Name', 8, 10);
     EdName := AddEdit(F, 100, 10, 330, 'Database');
@@ -1026,12 +1052,16 @@ begin
     EdPw2 := AddEdit(F, 100, 74, 330, '');
     EdPw2.PasswordChar := '*';
     EdKey := AddKeyFileRow(F, 106);
-    AddLabel(F, 'Format', 8, 146);
-    CbFormat := AddCombo(F, 100, 146, 330, ['KDBX 4.1 (recommended)', 'KDBX 3.1 (older KeePass versions)'], 0);
-    AddLabel(F, 'Encryption', 8, 178);
-    CbCipher := AddCombo(F, 100, 178, 330, ['AES-256', 'ChaCha20'], 0);
-    AddLabel(F, 'Key derivation', 8, 210);
-    CbKdf := AddCombo(F, 100, 210, 330, ['AES-KDF', 'Argon2d', 'Argon2id'], 1);
+    ChkUser := TCheckBox.Create(F);
+    ChkUser.Parent := F;
+    ChkUser.SetBounds(100, 138, 330, 20);
+    ChkUser.Caption := 'Windows user account';
+    AddLabel(F, 'Format', 8, 170);
+    CbFormat := AddCombo(F, 100, 170, 330, ['KDBX 4.1 (recommended)', 'KDBX 3.1 (older KeePass versions)'], 0);
+    AddLabel(F, 'Encryption', 8, 202);
+    CbCipher := AddCombo(F, 100, 202, 330, ['AES-256', 'ChaCha20'], 0);
+    AddLabel(F, 'Key derivation', 8, 234);
+    CbKdf := AddCombo(F, 100, 234, 330, ['AES-KDF', 'Argon2d', 'Argon2id'], 1);
     CbFormat.OnChange := ProcEvent(F,
       procedure
       begin
@@ -1055,7 +1085,9 @@ begin
     Note := AddNote(F, 'KDBX 3.1 supports only AES-256 with AES-KDF; choosing it selects both, and ' +
       'choosing ChaCha20 or Argon2 switches the format to KDBX 4.1. ' +
       'Key derivation parameters use defaults; use "1 second delay" in Database settings to calibrate them. ' +
-      'A key file is optional; create one with "Create...".', LabelX, 246, 424);
+      'A key file is optional; create one with "Create...". ' +
+      'The Windows user account key only works for this Windows account; keep a backup of ' +
+      '%APPDATA%\KeePass\ProtectedUserKey.bin.', LabelX, 266, 424);
     AddOkCancel(F,
       procedure
       begin
@@ -1064,11 +1096,22 @@ begin
           MessageDlg('The passwords do not match.', mtWarning, [mbOk], 0);
           Exit;
         end;
-        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') then
+        if (EdPw.Text = '') and (Trim(EdKey.Text) = '') and not ChkUser.Checked then
         begin
-          MessageDlg('Enter a password and/or choose a key file.', mtWarning, [mbOk], 0);
+          MessageDlg('Enter a password, choose a key file and/or use the Windows user account.', mtWarning, [mbOk], 0);
           Exit;
         end;
+        if ChkUser.Checked then
+        try
+          EnsureUserAccountKey;
+        except
+          on E: Exception do
+          begin
+            MessageDlg('Windows user account key error: ' + E.Message, mtError, [mbOk], 0);
+            Exit;
+          end;
+        end;
+        ROpts.UserAccount := ChkUser.Checked;
         if (Trim(EdKey.Text) <> '') and not TFile.Exists(Trim(EdKey.Text)) then
         begin
           MessageDlg('The key file does not exist.', mtWarning, [mbOk], 0);

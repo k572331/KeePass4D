@@ -1118,6 +1118,7 @@ begin
   FKdbx.KdfKind := Opts.Kdf;
   if Opts.Kdf = TKdfKind.AesKdf then
     FKdbx.KdfRounds := 60000;
+  FKdbx.UserAccountKey := Opts.UserAccount;
   FKdbx.MasterKeyChangedNow;
   FPassword := Pw;
   FKeyFile := Kf;
@@ -1147,15 +1148,18 @@ end;
 procedure TMainForm.ChangeKeyClick(Sender: TObject);
 var
   Pw, Kf: string;
+  UserAcc: Boolean;
 begin
   if not FKdbx.IsOpen then Exit;
   Pw := '';
+  UserAcc := FKdbx.UserAccountKey;
   if not ChangeMasterKeyDialog(Self, FKeyFile <> '',
     function(CurPw, CurKf: string): Boolean
     begin
-      Result := CredentialsMatch(CurPw, CurKf, FPassword, FKeyFile);
+      Result := CredentialsMatch(CurPw, CurKf, FPassword, FKeyFile,
+        FKdbx.UserAccountKey, FKdbx.UserAccountKey);
       WipeString(CurPw);
-    end, Pw, Kf) then
+    end, Pw, Kf, UserAcc) then
   begin
     WipeString(Pw);
     Exit;
@@ -1163,6 +1167,7 @@ begin
   WipeString(FPassword);
   FPassword := Pw;
   FKeyFile := Kf;
+  FKdbx.UserAccountKey := UserAcc;
   FKdbx.MasterKeyChangedNow;
   FBaseDirty := True;
   MarkDirty;
@@ -1626,6 +1631,7 @@ begin
         CloseDatabase;
         Screen.Cursor := crHourGlass;
         try
+          FKdbx.UserAccountKey := Dlg.UserAccount;
           FKdbx.LoadFromFile(Dlg.Password, FileName, True, Dlg.KeyFile);
         finally
           Screen.Cursor := crDefault;
@@ -1643,6 +1649,8 @@ begin
       except
         on E: EKdbxPasswordError do
           MessageDlg('The password and/or key file is incorrect!', mtError, [mbOk], 0);
+        on E: EUserAccountKeyError do
+          MessageDlg(E.Message, mtError, [mbOk], 0);
         on E: EKeyFileError do
           MessageDlg('Key file error: ' + E.Message, mtError, [mbOk], 0);
         on E: Exception do
@@ -2038,12 +2046,14 @@ begin
   try
     Dlg.Caption := 'Unlock database - ' + TPath.GetFileName(FLockFile);
     Dlg.edKeyFile.Text := FLockKeyFile;
+    Dlg.chkUserAccount.Checked := FKdbx.UserAccountKey;
     Loaded := False;
     repeat
       if Dlg.ShowModal <> mrOk then Break;
       Screen.Cursor := crHourGlass;
       try
         try
+          FKdbx.UserAccountKey := Dlg.UserAccount;
           FKdbx.LoadFromFile(Dlg.Password, FLockFile, True, Dlg.KeyFile);
           Loaded := True;
         finally
@@ -2052,6 +2062,8 @@ begin
       except
         on E: EKdbxPasswordError do
           MessageDlg('The password and/or key file is incorrect!', mtError, [mbOk], 0);
+        on E: EUserAccountKeyError do
+          MessageDlg(E.Message, mtError, [mbOk], 0);
         on E: EKeyFileError do
           MessageDlg('Key file error: ' + E.Message, mtError, [mbOk], 0);
         on E: Exception do

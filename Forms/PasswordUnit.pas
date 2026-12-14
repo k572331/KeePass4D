@@ -34,6 +34,7 @@ type
     edKeyFile: TEdit;
     btnBrowse: TButton;
     dlgKeyFile: TOpenDialog;
+    chkUserAccount: TCheckBox;
     procedure btnBrowseClick(Sender: TObject);
   private
     function GetPassword: string;
@@ -42,6 +43,7 @@ type
     { Public declarations }
     property Password: string read GetPassword;
     function KeyFile: string;
+    function UserAccount: Boolean;
   end;
 
 var
@@ -56,6 +58,11 @@ implementation
 function TPasswordForm.KeyFile: string;
 begin
   Result := Trim(edKeyFile.Text);
+end;
+
+function TPasswordForm.UserAccount: Boolean;
+begin
+  Result := chkUserAccount.Checked;
 end;
 
 procedure TPasswordForm.btnBrowseClick(Sender: TObject);

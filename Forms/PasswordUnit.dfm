@@ -3,7 +3,7 @@ object PasswordForm: TPasswordForm
   Top = 0
   BorderStyle = bsDialog
   Caption = 'Open database'
-  ClientHeight = 130
+  ClientHeight = 160
   ClientWidth = 385
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -34,7 +34,7 @@ object PasswordForm: TPasswordForm
   object lblKeyFile: TLabel
     Left = 8
     Top = 54
-    Width = 40
+    Width = 110
     Height = 13
     Caption = 'Key file (optional):'
   end
@@ -54,6 +54,14 @@ object PasswordForm: TPasswordForm
     TabOrder = 4
     OnClick = btnBrowseClick
   end
+  object chkUserAccount: TCheckBox
+    Left = 8
+    Top = 98
+    Width = 369
+    Height = 17
+    Caption = 'Windows &user account'
+    TabOrder = 5
+  end
   object dlgKeyFile: TOpenDialog
     Filter = 'Key files (*.key;*.keyx)|*.key;*.keyx|All files (*.*)|*.*'
     Left = 336
@@ -61,7 +69,7 @@ object PasswordForm: TPasswordForm
   end
   object btnOK: TButton
     Left = 216
-    Top = 95
+    Top = 125
     Width = 75
     Height = 25
     Caption = '&OK'
@@ -71,7 +79,7 @@ object PasswordForm: TPasswordForm
   end
   object btnCancel: TButton
     Left = 302
-    Top = 95
+    Top = 125
     Width = 75
     Height = 25
     Cancel = True

@@ -7,7 +7,7 @@ Status: **done** / **partial** / **open**.
 
 * KDBX 3.x / 4.x read, KDBX 3.1 / 4.0 / 4.1 write (version kept on save; AES, ChaCha20; AES-KDF, Argon2d, Argon2id; GZip)
 * Round trip of unknown Meta/Root/Group/Entry XML elements, group tags, previous parent group, quality check, public custom data and black Meta colour
-* Composite key: password + key file (XML v1/v2, raw32, hex64, any file)
+* Composite key: password + key file (XML v1/v2, raw32, hex64, any file) + Windows user account (DPAPI)
 * Key file generation, change master key
 * Data model: groups, entries, history, custom fields, attachments, recycle bin, custom icons, deleted objects
 * Group/entry add, edit, delete, move, duplicate; context menus (entry list, group tree)
@@ -21,7 +21,7 @@ Status: **done** / **partial** / **open**.
 | Undo / redo of edits | done (Edit > Undo/Redo, Ctrl+Z / Ctrl+Y, 50 steps, snapshots; UI not interactively tested) |
 | Auto-lock on inactivity / minimise / session lock / system idle, exit instead of lock | done (implemented, UI not interactively tested; settings covered by `SettingsTest`) |
 | Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |
-| Windows user account key component (DPAPI) | open |
+| Windows user account key component (DPAPI) | done (checkbox in Open/Unlock, New database, Change master key; compatible with KeePass ProtectedUserKey.bin; UI not interactively tested) |
 | Empty recycle bin, recycle bin options, create bin if missing in settings | done (Edit > Empty recycle bin, tree context menu, "Create recycle bin now" in Database settings; UI not interactively tested; logic covered by `RecycleBinTest`) |
 | Entry history UI: restore / delete history items (view, restore, delete, delete all, undoable; UI not interactively tested) | done |
 | Database settings dialog (name, description, cipher, KDF parameters, history limits, recycle bin) | done |
