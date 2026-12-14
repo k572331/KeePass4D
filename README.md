@@ -31,7 +31,6 @@ reads and writes KDBX 3/4 databases and the UI covers basic database editing.
 ## Known limitations / open items
 
 - Writer keeps the loaded KDBX version: 3.x is written as 3.1 (AES-256 + AES-KDF + Salsa20 only; if ChaCha20 or Argon2 was chosen the file is upgraded to 4.1 and a hint is shown), 4.0/4.1 are kept, new databases are 4.1. Unknown Meta/Root/Group/Entry XML elements, group tags, previous parent group, quality check, public custom data and a pure black Meta colour are preserved; not preserved: unknown children of Times/AutoType and Meta custom data modification times; saving from the UI (File > Save / Save as) uses the password and key file entered at open/new, kept in memory only until the database is closed
-- No Windows user account key component
 - No ArcFour inner stream (legacy)
 - No multi-select drag and drop or file drops, regex/XPath search, pattern-based generator, TOTP, auto-type, import/export or plugins (roadmap in `TODO.md`)
 
