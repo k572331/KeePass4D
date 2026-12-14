@@ -268,6 +268,8 @@ begin
     Check(Failed, not K.DeleteEntry(E2), 'delete moves entry to recycle bin');
     Bin := K.GetRecycleBin(False);
     Check(Failed, (Bin <> nil) and (Bin.Entries.Count = 1) and (Bin.Entries[0].Title = 'Gone'), 'recycle bin holds entry');
+    Check(Failed, (Bin.Parent = K.Database.RootGroup) and IsEqualGUID(K.RecycleBinUUID, TGUID.Create(Bin.Uuid.ToBytes)),
+      'recycle bin created on demand under root and registered');
     Check(Failed, K.DeleteEntry(Bin.Entries[0]) and (Bin.Entries.Count = 0) and
       (K.Database.DeletedObjects.Count = 1), 'delete inside bin is permanent + recorded');
 

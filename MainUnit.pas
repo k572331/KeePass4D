@@ -107,6 +107,7 @@ type
     procedure ShowEntry(Entry: TPwEntry);
     procedure ShowPasswordClick(Sender: TObject);
     procedure CopyUserClick(Sender: TObject);
+    procedure DetailsResize(Sender: TObject);
     procedure CopyPasswordClick(Sender: TObject);
     procedure CopyToClipboard(const Text: string);
     procedure ClipTimerTick(Sender: TObject);
@@ -198,6 +199,28 @@ begin
   StatusBar.Panels[1].Text := Application.Hint;
 end;
 
+procedure TMainForm.DetailsResize(Sender: TObject);
+const
+  Margin = 8;
+  BtnW = 120;
+  Gap = 8;
+var
+  Cw, BtnLeft, W: Integer;
+begin
+  Cw := TWinControl(Sender).ClientWidth;
+  if Cw < 300 then Cw := 300;
+  BtnLeft := Cw - Margin - BtnW;
+  FBtnCopyUser.SetBounds(BtnLeft, FBtnCopyUser.Top, BtnW, FBtnCopyUser.Height);
+  FBtnCopyPassword.SetBounds(BtnLeft, FBtnCopyPassword.Top, BtnW, FBtnCopyPassword.Height);
+  W := BtnLeft - Gap - FEdTitle.Left;
+  FEdTitle.Width := W;
+  FEdUser.Width := W;
+  FEdUrl.Width := W;
+  FEdPassword.Width := W - 60 - Gap;
+  FChkShow.SetBounds(FEdPassword.Left + FEdPassword.Width + Gap, FChkShow.Top, 60, FChkShow.Height);
+  FMemoNotes.Width := Cw - Margin - FMemoNotes.Left;
+end;
+
 function TMainForm.AddLabeledEdit(Parent: TWinControl; const Caption: string;
   Top: Integer): TEdit;
 var
@@ -271,6 +294,9 @@ begin
   FEdPassword := AddLabeledEdit(Sheet, 'Password', 60);
   FEdUrl := AddLabeledEdit(Sheet, 'URL', 86);
   FEdPassword.Width := 200;
+  FEdTitle.Anchors := [akLeft, akTop];
+  FEdUser.Anchors := [akLeft, akTop];
+  FEdUrl.Anchors := [akLeft, akTop];
   FEdPassword.Anchors := [akLeft, akTop];
   FChkShow := TCheckBox.Create(Self);
   FChkShow.Parent := Sheet;
@@ -280,19 +306,23 @@ begin
   FBtnCopyUser := TButton.Create(Self);
   FBtnCopyUser.Parent := Sheet;
   FBtnCopyUser.SetBounds(350, 34, 120, 23);
+  FBtnCopyUser.Anchors := [akTop, akRight];
   FBtnCopyUser.Caption := 'Copy user name';
   FBtnCopyUser.OnClick := CopyUserClick;
   FBtnCopyPassword := TButton.Create(Self);
   FBtnCopyPassword.Parent := Sheet;
   FBtnCopyPassword.SetBounds(350, 60, 120, 23);
+  FBtnCopyPassword.Anchors := [akTop, akRight];
   FBtnCopyPassword.Caption := 'Copy password';
   FBtnCopyPassword.OnClick := CopyPasswordClick;
+  Sheet.OnResize := DetailsResize;
   FMemoNotes := TMemo.Create(Self);
   FMemoNotes.Parent := Sheet;
   FMemoNotes.SetBounds(8, 116, 464, 60);
   FMemoNotes.Anchors := [akLeft, akTop, akRight, akBottom];
   FMemoNotes.ReadOnly := True;
   FMemoNotes.ScrollBars := ssVertical;
+  DetailsResize(Sheet);
 
   Sheet := TTabSheet.Create(Self);
   Sheet.PageControl := FPages;
@@ -1091,13 +1121,18 @@ end;
 procedure TMainForm.DeleteEntryClick(Sender: TObject);
 var
   E: TPwEntry;
+  G: TPwGroup;
 begin
   E := CurrentEntry;
   if E = nil then Exit;
   if MessageDlg(Format('Delete entry "%s"?', [E.Title]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
     Exit;
+  G := CurrentGroup;
   PushUndo('Delete entry');
   FKdbx.DeleteEntry(E);
+  // The recycle bin may have been created by the delete.
+  FillTree;
+  if G <> nil then FTree.Selected := FindNode(FTree, G);
   ShowGroup(nil);
   MarkDirty;
 end;
