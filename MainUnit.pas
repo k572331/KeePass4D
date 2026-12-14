@@ -1,4 +1,4 @@
-﻿{   This file is part of KeePass4D.                                       
+{   This file is part of KeePass4D.                                       
 
     KeePass4D is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -57,7 +57,11 @@ type
     FDirty, FUpgradeWarned: Boolean;
     FUndo: TUndoManager;
     FBaseDirty: Boolean;
-    FStamp: TFileStamp;
+    FStamp, FIgnoredStamp: TFileStamp;
+    FWatchValid, FWatchBusy: Boolean;
+    FWatchSize: Int64;
+    FWatchTime: TDateTime;
+    FWatchTick: Integer;
     FMiRecent: TMenuItem;
     FBtnHistView, FBtnHistRestore, FBtnHistDelete, FBtnHistDeleteAll: TButton;
     FMiUndo, FMiRedo: TMenuItem;
@@ -111,6 +115,9 @@ type
     procedure LockClick(Sender: TObject);
     procedure OptionsClick(Sender: TObject);
     procedure LockTimerTick(Sender: TObject);
+    procedure AppActivate(Sender: TObject);
+    procedure CheckExternalChange;
+    procedure ReloadDatabase;
     procedure AppMessage(var Msg: TMsg; var Handled: Boolean);
     function LockWorkspace(Auto: Boolean): Boolean;
     procedure UnlockWorkspace;
@@ -769,6 +776,8 @@ begin
   FKeyFile := '';
   FFileName := '';
   FStamp := Default(TFileStamp);
+  FIgnoredStamp := Default(TFileStamp);
+  FWatchValid := False;
   FDirty := False;
   FBaseDirty := False;
   FUndo.Clear;
@@ -998,6 +1007,8 @@ begin
   if FSettings.BackupOnSave then CreateFileBackup(FileName);
   FKdbx.SaveToFile(FPassword, FileName, FKeyFile);
   FStamp := CaptureStamp(FileName);
+  FIgnoredStamp := Default(TFileStamp);
+  FWatchValid := False;
   Result := True;
 end;
 
@@ -1792,8 +1803,109 @@ begin
   end;
 end;
 
+procedure TMainForm.AppActivate(Sender: TObject);
+begin
+  CheckExternalChange;
+end;
+
+// Cheap size/time comparison first; the hash is only computed when those differ.
+procedure TMainForm.CheckExternalChange;
+var
+  Size: Int64;
+  MTime: TDateTime;
+  Ref: TFileStamp;
+begin
+  if FWatchBusy or FLocked or FUnlocking or not FSettings.WatchExternalChanges or
+    not FKdbx.IsOpen or (FFileName = '') or not FStamp.Exists or (Application.ModalLevel > 0) or
+    not TFile.Exists(FFileName) then Exit;
+  Size := TFile.GetSize(FFileName);
+  MTime := TFile.GetLastWriteTimeUtc(FFileName);
+  if FWatchValid then
+  begin
+    if (Size = FWatchSize) and (MTime = FWatchTime) then Exit;
+  end
+  else if (Size = FStamp.Size) and (MTime = FStamp.ModTime) then Exit;
+  FWatchValid := True;
+  FWatchSize := Size;
+  FWatchTime := MTime;
+  if FIgnoredStamp.Exists then Ref := FIgnoredStamp else Ref := FStamp;
+  if not FileChangedSince(Ref, FFileName) then Exit;
+  FWatchBusy := True;
+  try
+    if ReloadChangedDialog(Self, FFileName, FDirty) then
+      ReloadDatabase
+    else
+      FIgnoredStamp := CaptureStamp(FFileName);
+  finally
+    FWatchBusy := False;
+  end;
+end;
+
+// Reloads the open file with the session credentials; falls back to the unlock dialog
+// when they no longer fit (e.g. the master key was changed elsewhere).
+procedure TMainForm.ReloadDatabase;
+var
+  Pw, Kf, FN: string;
+  GroupId, EntryId: TPwUuid;
+  G: TPwGroup;
+  Ent: TPwEntry;
+begin
+  GroupId := TPwUuid.Empty;
+  EntryId := TPwUuid.Empty;
+  if CurrentGroup <> nil then GroupId := CurrentGroup.Uuid;
+  if CurrentEntry <> nil then EntryId := CurrentEntry.Uuid;
+  FN := FFileName;
+  Kf := FKeyFile;
+  Pw := Copy(FPassword, 1, Length(FPassword));
+  CloseDatabase;
+  try
+    Screen.Cursor := crHourGlass;
+    try
+      FKdbx.LoadFromFile(Pw, FN, True, Kf);
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    FFileName := FN;
+    FStamp := CaptureStamp(FN);
+    FPassword := Pw;
+    FKeyFile := Kf;
+    FDirty := False;
+    FLocked := False;
+    FillTree;
+    G := FKdbx.Database.RootGroup.FindGroup(GroupId);
+    if G = nil then G := FKdbx.Database.RootGroup;
+    FTree.Selected := FindNode(FTree, G);
+    Ent := FKdbx.Database.RootGroup.FindEntry(EntryId);
+    ShowGroup(Ent);
+    StatusBar.Panels[1].Text := 'Database reloaded after external change';
+  except
+    on E: Exception do
+    begin
+      WipeString(Pw);
+      if (E is EKdbxPasswordError) or (E is EKeyFileError) then
+      begin
+        FLockFile := FN;
+        FLockKeyFile := Kf;
+        FLocked := True;
+        FPromptUnlock := True;
+        UpdateUi;
+        RequestUnlockPrompt;
+      end
+      else
+        MessageDlg('Cannot reload database: ' + E.Message, mtError, [mbOk], 0);
+    end;
+  end;
+  UpdateUi;
+end;
+
 procedure TMainForm.LockTimerTick(Sender: TObject);
 begin
+  Inc(FWatchTick);
+  if FWatchTick >= 5 then
+  begin
+    FWatchTick := 0;
+    if Application.Active then CheckExternalChange;
+  end;
   if FLocked or FUnlocking or not FKdbx.IsOpen then Exit;
   if FPendingLock or ((FSettings.AutoLockMinutes > 0) and
     (GetTickCount64 - FLastInput >= UInt64(FSettings.AutoLockMinutes) * 60000)) then
@@ -1941,6 +2053,7 @@ begin
   FLockTimer.Interval := 1000;
   FLockTimer.OnTimer := LockTimerTick;
   ApplicationEvents.OnMessage := AppMessage;
+  ApplicationEvents.OnActivate := AppActivate;
   FSearchParams := TPwSearchParams.Default;
   FSkipBin := True;
   BuildUi;

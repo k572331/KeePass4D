@@ -36,7 +36,7 @@ var
   EdLock, EdClip, EdRecent: TEdit;
   UdLock, UdClip, UdRecent: TUpDown;
   LblLock, LblClip, LblRecent: TLabel;
-  ChkMin, ChkSession, ChkRemember, ChkOpenLast, ChkBackup: TCheckBox;
+  ChkMin, ChkSession, ChkRemember, ChkOpenLast, ChkBackup, ChkWatch: TCheckBox;
   Btn: TButton;
 
   function AddLabel(const Caption: string; X, Y: Integer): TLabel;
@@ -106,6 +106,8 @@ begin
       Settings.RememberLastDatabase);
     ChkOpenLast := AddCheck('Offer to open the last database at startup', 94, Settings.OpenLastOnStart);
     ChkBackup := AddCheck('Keep the previous file as .bak when saving', 122, Settings.BackupOnSave);
+    ChkWatch := AddCheck('Detect changes to the open file made by other programs', 150,
+      Settings.WatchExternalChanges);
 
     Btn := TButton.Create(Dlg);
     Btn.Parent := Dlg;
@@ -130,7 +132,9 @@ begin
       Settings.MaxRecentFiles := StrToIntDef(EdRecent.Text, Settings.MaxRecentFiles);
       Settings.RememberLastDatabase := ChkRemember.Checked;
       Settings.OpenLastOnStart := ChkOpenLast.Checked;
-      Settings.BackupOnSave := ChkBackup.Checked;      Settings.Normalize;
+      Settings.BackupOnSave := ChkBackup.Checked;
+      Settings.WatchExternalChanges := ChkWatch.Checked;
+      Settings.Normalize;
     end;
   finally
     Dlg.Free;

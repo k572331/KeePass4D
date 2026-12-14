@@ -1,4 +1,4 @@
-﻿{   This file is part of KeePass4D.
+{   This file is part of KeePass4D.
 
     KeePass4D is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -30,6 +30,7 @@ type
     RememberLastDatabase: Boolean; // remember the last database (pre-fills the Open dialog)
     OpenLastOnStart: Boolean;      // offer to open the last database at startup
     BackupOnSave: Boolean;         // keep the previous file as .bak when saving
+    WatchExternalChanges: Boolean; // detect changes of the open file by other programs
     LastDatabase: string;
     EntryColumns: string;          // entry list columns/sort (see KeePassLib.EntryList); '' = defaults
     procedure AddRecentFile(const FileName: string);
@@ -69,6 +70,7 @@ begin
   Result.RememberLastDatabase := True;
   Result.OpenLastOnStart := False;
   Result.BackupOnSave := False;
+  Result.WatchExternalChanges := True;
   Result.LastDatabase := '';
   Result.EntryColumns := '';
 end;
@@ -125,6 +127,7 @@ begin
     RememberLastDatabase := Ini.ReadBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);
     OpenLastOnStart := Ini.ReadBool(SecFiles, 'OpenLastOnStart', OpenLastOnStart);
     BackupOnSave := Ini.ReadBool(SecFiles, 'BackupOnSave', BackupOnSave);
+    WatchExternalChanges := Ini.ReadBool(SecFiles, 'WatchExternalChanges', WatchExternalChanges);
     LastDatabase := Ini.ReadString(SecFiles, 'LastDatabase', '');
     N := 0;
     for I := 0 to MaxRecentFilesLimit - 1 do
@@ -161,6 +164,7 @@ begin
     Ini.WriteBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);
     Ini.WriteBool(SecFiles, 'OpenLastOnStart', OpenLastOnStart);
     Ini.WriteBool(SecFiles, 'BackupOnSave', BackupOnSave);
+    Ini.WriteBool(SecFiles, 'WatchExternalChanges', WatchExternalChanges);
     Ini.WriteString(SecFiles, 'LastDatabase', IfThen(RememberLastDatabase, LastDatabase, ''));
     for I := 0 to MaxRecentFilesLimit - 1 do
       if I < Length(RecentFiles) then

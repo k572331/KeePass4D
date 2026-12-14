@@ -31,6 +31,9 @@ function ExternalChangeDialog(Owner: TCustomForm; const FileName: string): TExte
 { Read-only view of one history version of an entry. }
 procedure ViewHistoryItemDialog(Owner: TCustomForm; Item: TPwEntry);
 
+{ Shown when the open database file changed on disk; True = reload it, False = ignore. }
+function ReloadChangedDialog(Owner: TCustomForm; const FileName: string; HasUnsaved: Boolean): Boolean;
+
 implementation
 
 uses
@@ -107,6 +110,53 @@ begin
     else
       Result := ecCancel;
     end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+function ReloadChangedDialog(Owner: TCustomForm; const FileName: string; HasUnsaved: Boolean): Boolean;
+const
+  BtnW = 130;
+  BtnH = 28;
+var
+  Dlg: TForm;
+  Lbl: TLabel;
+  Btn: TButton;
+begin
+  Dlg := TForm.CreateNew(Owner);
+  try
+    Dlg.Caption := 'Database file changed';
+    Dlg.BorderStyle := bsDialog;
+    Dlg.Position := poOwnerFormCenter;
+    Dlg.ClientWidth := 2 * BtnW + 8 + 64;
+    Lbl := TLabel.Create(Dlg);
+    Lbl.Parent := Dlg;
+    Lbl.WordWrap := True;
+    Lbl.AutoSize := True;
+    Lbl.SetBounds(16, 16, Dlg.ClientWidth - 32, 0);
+    Lbl.Caption := 'The file' + sLineBreak + sLineBreak + FileName + sLineBreak + sLineBreak +
+      'was modified by another program. Reload it?';
+    if HasUnsaved then
+      Lbl.Caption := Lbl.Caption + sLineBreak + sLineBreak +
+        'WARNING: you have unsaved changes in the open database. Reloading discards them.'
+    else
+      Lbl.Caption := Lbl.Caption + sLineBreak + sLineBreak +
+        'If you ignore this, saving will ask again before overwriting the file.';
+    Btn := TButton.Create(Dlg);
+    Btn.Parent := Dlg;
+    Btn.Caption := '&Reload';
+    Btn.ModalResult := mrYes;
+    Btn.SetBounds(Dlg.ClientWidth div 2 - BtnW - 4, Lbl.Top + Lbl.Height + 16, BtnW, BtnH);
+    Btn := TButton.Create(Dlg);
+    Btn.Parent := Dlg;
+    Btn.Caption := '&Ignore';
+    Btn.ModalResult := mrCancel;
+    Btn.Cancel := True;
+    Btn.Default := True;
+    Btn.SetBounds(Dlg.ClientWidth div 2 + 4, Lbl.Top + Lbl.Height + 16, BtnW, BtnH);
+    Dlg.ClientHeight := Btn.Top + BtnH + 16;
+    Result := Dlg.ShowModal = mrYes;
   finally
     Dlg.Free;
   end;

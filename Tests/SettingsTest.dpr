@@ -1,4 +1,4 @@
-﻿program SettingsTest;
+program SettingsTest;
 
 {$APPTYPE CONSOLE}
 
@@ -73,11 +73,14 @@ begin
   Check(Length(S.RecentFiles) = 0, 'recent list disabled');
   S.AddRecentFile('C:\e.kdbx');
   Check(Length(S.RecentFiles) = 0, 'nothing recorded when disabled');
+  Check(S.WatchExternalChanges, 'watch external changes on by default');
+  S.WatchExternalChanges := False;
   S.RememberLastDatabase := False;
   S.LastDatabase := 'C:\x.kdbx';
   S.SaveToFile(F);
   L.LoadFromFile(F);
   Check(L.LastDatabase = '', 'last database not persisted when disabled');
+  Check(not L.WatchExternalChanges, 'watch option roundtrip');
   S.EntryColumns := 'Title:1:160,Uuid:1:220|Modified:D';
   S.SaveToFile(F);
   L.LoadFromFile(F);
