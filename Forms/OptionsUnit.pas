@@ -35,6 +35,7 @@ var
   Tab: TTabSheet;
   EdLock, EdClip: TEdit;
   UdLock, UdClip: TUpDown;
+  LblLock, LblClip: TLabel;
   ChkMin, ChkSession: TCheckBox;
   Btn: TButton;
 
@@ -43,14 +44,16 @@ var
     Result := TLabel.Create(Dlg);
     Result.Parent := Tab;
     Result.Caption := Caption;
-    Result.SetBounds(X, Y, 0, 0);
+    Result.AutoSize := True;
+    Result.SetBounds(X, Y, 100, 15);
   end;
 
-  function AddSpin(Y, Max, Value: Integer; out Ud: TUpDown): TEdit;
+  function AddSpin(Lbl: TLabel; Y, Max, Value: Integer; out Ud: TUpDown): TEdit;
   begin
     Result := TEdit.Create(Dlg);
     Result.Parent := Tab;
-    Result.SetBounds(300, Y, 60, 23);
+    Result.SetBounds(16, Y, 60, 23);
+    Lbl.FocusControl := Result;
     Result.NumbersOnly := True;
     Ud := TUpDown.Create(Dlg);
     Ud.Parent := Tab;
@@ -76,35 +79,35 @@ begin
     Dlg.BorderStyle := bsDialog;
     Dlg.Position := poOwnerFormCenter;
     Dlg.ClientWidth := 440;
-    Dlg.ClientHeight := 260;
+    Dlg.ClientHeight := 276;
 
     Pages := TPageControl.Create(Dlg);
     Pages.Parent := Dlg;
-    Pages.SetBounds(8, 8, 424, 206);
+    Pages.SetBounds(8, 8, 424, 222);
     Tab := TTabSheet.Create(Dlg);
     Tab.PageControl := Pages;
     Tab.Caption := 'Security';
 
-    AddLabel('Lock workspace after inactivity (minutes, 0 = never):', 16, 20);
-    EdLock := AddSpin(16, MaxAutoLockMinutes, Settings.AutoLockMinutes, UdLock);
-    ChkMin := AddCheck('Lock workspace when minimizing the main window', 52, Settings.LockOnMinimize);
-    ChkSession := AddCheck('Lock workspace when the Windows session is locked', 80,
+    LblLock := AddLabel('Lock workspace after inactivity (minutes, 0 = never):', 16, 12);
+    EdLock := AddSpin(LblLock, 30, MaxAutoLockMinutes, Settings.AutoLockMinutes, UdLock);
+    ChkMin := AddCheck('Lock workspace when minimizing the main window', 66, Settings.LockOnMinimize);
+    ChkSession := AddCheck('Lock workspace when the Windows session is locked', 94,
       Settings.LockOnSessionLock);
-    AddLabel('Clear clipboard after (seconds, 0 = never):', 16, 120);
-    EdClip := AddSpin(116, MaxClipboardSeconds, Settings.ClipboardClearSeconds, UdClip);
+    LblClip := AddLabel('Clear clipboard after (seconds, 0 = never):', 16, 130);
+    EdClip := AddSpin(LblClip, 148, MaxClipboardSeconds, Settings.ClipboardClearSeconds, UdClip);
 
     Btn := TButton.Create(Dlg);
     Btn.Parent := Dlg;
     Btn.Caption := 'OK';
     Btn.Default := True;
     Btn.ModalResult := mrOk;
-    Btn.SetBounds(268, 224, 80, 26);
+    Btn.SetBounds(268, 240, 80, 26);
     Btn := TButton.Create(Dlg);
     Btn.Parent := Dlg;
     Btn.Caption := 'Cancel';
     Btn.Cancel := True;
     Btn.ModalResult := mrCancel;
-    Btn.SetBounds(352, 224, 80, 26);
+    Btn.SetBounds(352, 240, 80, 26);
 
     Result := Dlg.ShowModal = mrOk;
     if Result then
