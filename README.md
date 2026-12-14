@@ -15,6 +15,7 @@ reads and writes KDBX 3/4 databases and the UI covers basic database editing.
 - **Data model** (`KeePassLib.Model`): groups, entries, history, custom fields, binaries,
   protected strings, custom icons, custom data, deleted objects, auto-type settings
 - **XML:** Meta and Root parsing, including protected value decryption
+- **Undo / redo:** Edit > Undo / Redo (Ctrl+Z / Ctrl+Y) for group/entry add, edit, delete, move, duplicate and attachment changes (50 steps; cleared when the database is closed, locked or reloaded; not interactively tested; logic covered by `UndoTest`)
 - **Master key:** password and/or key file (XML v1/v2 with hash check, 32-byte raw, 64-char hex, any file via SHA-256)
 - **Editing UI:** File > New database (Argon2d + AES, password and/or existing key file), Save / Save as, dirty tracking with prompt on close/open/new; add/edit/delete/move groups and entries (title, user name, password with show/hide, URL, notes, custom fields, expiry, icon), attachments add/remove/save as; deleting moves to the recycle bin (permanent delete inside it); editing an entry creates a history entry and updates modification times like KeePass 2.62 (not interactively tested by the author of this change; model logic covered by `KdbxTest`)
 - **Master key:** File > Change master key... (Ctrl+Shift+M) first asks for the current password (and key file) and verifies it against the open database, then sets a new password and/or key file (existing or generated); "Create..." generates a KeePass 2.x XML v2 key file (CSPRNG, optional mouse/text entropy, never overwrites existing files) and is also available when creating a database. The change takes effect in the file on the next Save (dialogs not interactively tested by the author of this change; logic covered by `KeyTest`)
@@ -51,6 +52,7 @@ build.cmd KdbxTest
 build.cmd PwGenTest
 build.cmd SearchTest
 build.cmd KeyTest
+build.cmd UndoTest
 out\CryptoTest.exe
 out\KeyTest.exe C:\Temp\kdbx
 out\PwGenTest.exe

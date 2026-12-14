@@ -14,6 +14,7 @@ uses
   PasswordUnit in 'Forms\PasswordUnit.pas' {PasswordForm},
   EditUnit in 'Forms\EditUnit.pas',
   KeePassLib.Search in 'KeePassLib\KeePassLib.Search.pas',
+  KeePassLib.Undo in 'KeePassLib\KeePassLib.Undo.pas',
   KeePassLib.PwGen in 'KeePassLib\KeePassLib.PwGen.pas',
   PwGenUnit in 'Forms\PwGenUnit.pas',
   KeePassSettings in 'KeePassSettings.pas',

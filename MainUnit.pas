@@ -24,7 +24,7 @@ uses
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
   System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search,
-  KeePassSettings;
+  KeePassSettings, KeePassLib.Undo;
 
 const
   DefaultApplicationTitle = 'KeePass4D';
@@ -54,6 +54,9 @@ type
     FFileName: string;
     FPassword, FKeyFile: string;
     FDirty, FUpgradeWarned: Boolean;
+    FUndo: TUndoManager;
+    FBaseDirty: Boolean;
+    FMiUndo, FMiRedo: TMenuItem;
     FMenu: TMainMenu;
     FEntryPopup, FTreePopup: TPopupMenu;
     FPmEntry: array of TMenuItem;
@@ -115,6 +118,11 @@ type
       ShortCut: TShortCut = 0): TMenuItem;
     procedure UpdateUi;
     procedure MarkDirty;
+    procedure PushUndo(const ACaption: string);
+    procedure DiscardUndo;
+    procedure UndoClick(Sender: TObject);
+    procedure RedoClick(Sender: TObject);
+    procedure AfterUndoRedo(Done: Boolean; const Sel: TPwUuid);
     procedure ShowGroup(Select: TPwEntry);
     function ConfirmDiscard: Boolean;
     function DoSave: Boolean;
@@ -160,6 +168,8 @@ implementation
 
 uses
   Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, PwGenUnit, OptionsUnit;
+
+function FindNode(Tree: TTreeView; G: TPwGroup): TTreeNode; forward;
 
 const
   MaskedText = '********';
@@ -580,6 +590,8 @@ begin
   FKeyFile := '';
   FFileName := '';
   FDirty := False;
+  FBaseDirty := False;
+  FUndo.Clear;
   UpdateUi;
 end;
 
@@ -623,6 +635,9 @@ begin
   M := TMenuItem.Create(Self);
   M.Caption := '&Edit';
   FMenu.Items.Add(M);
+  FMiUndo := AddMenuItem(M, '&Undo', UndoClick, ShortCut(Ord('Z'), [ssCtrl]));
+  FMiRedo := AddMenuItem(M, '&Redo', RedoClick, ShortCut(Ord('Y'), [ssCtrl]));
+  AddMenuItem(M, '-', nil);
   SetLength(FMiGroup, 4);
   SetLength(FMiEntry, 4);
   FMiGroup[0] := AddMenuItem(M, 'Add &group...', AddGroupClick);
@@ -668,6 +683,10 @@ begin
   FMiEntry[1].Enabled := HasEntry;
   FMiEntry[2].Enabled := HasEntry;
   FMiEntry[3].Enabled := HasEntry;
+  FMiUndo.Enabled := Open and FUndo.CanUndo;
+  FMiRedo.Enabled := Open and FUndo.CanRedo;
+  FMiUndo.Caption := IfThen(FMiUndo.Enabled, '&Undo: ' + FUndo.UndoCaption, '&Undo');
+  FMiRedo.Caption := IfThen(FMiRedo.Enabled, '&Redo: ' + FUndo.RedoCaption, '&Redo');
   FBtnAttAdd.Enabled := HasEntry;
   FBtnAttRemove.Enabled := HasEntry and (FAttachments.Selected <> nil);
   FBtnAttSave.Enabled := HasEntry and (FAttachments.Selected <> nil);
@@ -684,6 +703,65 @@ procedure TMainForm.MarkDirty;
 begin
   FDirty := True;
   UpdateUi;
+end;
+
+procedure TMainForm.PushUndo(const ACaption: string);
+begin
+  FUndo.Push(FKdbx.Database, ACaption, FKdbx.RecycleBinUUID);
+end;
+
+procedure TMainForm.DiscardUndo;
+begin
+  FUndo.Discard;
+  UpdateUi;
+end;
+
+procedure TMainForm.AfterUndoRedo(Done: Boolean; const Sel: TPwUuid);
+var
+  G: TPwGroup;
+begin
+  if not Done then Exit;
+  FDirty := FBaseDirty or not FUndo.IsAtSavePoint;
+  FSearchActive := False;
+  FSearchParams := TPwSearchParams.Default;
+  FillTree;
+  G := FKdbx.Database.RootGroup.FindGroup(Sel);
+  if G = nil then G := FKdbx.Database.RootGroup;
+  FTree.Selected := FindNode(FTree, G);
+  ShowGroup(nil);
+  UpdateUi;
+end;
+
+procedure TMainForm.UndoClick(Sender: TObject);
+var
+  Bin: TGUID;
+  Sel: TPwUuid;
+begin
+  if not (FKdbx.IsOpen and FUndo.CanUndo) then Exit;
+  Sel := TPwUuid.Empty;
+  if CurrentGroup <> nil then Sel := CurrentGroup.Uuid;
+  Bin := FKdbx.RecycleBinUUID;
+  if FUndo.Undo(FKdbx.Database, Bin) then
+  begin
+    FKdbx.RecycleBinUUID := Bin;
+    AfterUndoRedo(True, Sel);
+  end;
+end;
+
+procedure TMainForm.RedoClick(Sender: TObject);
+var
+  Bin: TGUID;
+  Sel: TPwUuid;
+begin
+  if not (FKdbx.IsOpen and FUndo.CanRedo) then Exit;
+  Sel := TPwUuid.Empty;
+  if CurrentGroup <> nil then Sel := CurrentGroup.Uuid;
+  Bin := FKdbx.RecycleBinUUID;
+  if FUndo.Redo(FKdbx.Database, Bin) then
+  begin
+    FKdbx.RecycleBinUUID := Bin;
+    AfterUndoRedo(True, Sel);
+  end;
 end;
 
 procedure TMainForm.ShowGroup(Select: TPwEntry);
@@ -752,6 +830,8 @@ begin
       'ChaCha20 or Argon2). Older KeePass versions may not open it.', mtInformation, [mbOk], 0);
   FFileName := FileName;
   FDirty := False;
+  FBaseDirty := False;
+  FUndo.MarkSaved;
   UpdateUi;
   Result := True;
 end;
@@ -810,6 +890,7 @@ begin
   FFileName := '';
   FLocked := False;
   FDirty := True;
+  FBaseDirty := True;
   FillTree;
   UpdateUi;
 end;
@@ -844,6 +925,7 @@ begin
   FPassword := Pw;
   FKeyFile := Kf;
   FKdbx.MasterKeyChangedNow;
+  FBaseDirty := True;
   MarkDirty;
   MessageDlg('The master key was changed. Save the database to apply it to the file.',
     mtInformation, [mbOk], 0);
@@ -870,10 +952,12 @@ var
 begin
   Parent := CurrentGroup;
   if Parent = nil then Parent := FKdbx.Database.RootGroup;
+  PushUndo('Add group');
   G := Parent.AddNewGroup('New group');
   if not EditGroupDialog(Self, G, 'Add group') then
   begin
     Parent.Groups.Remove(G);
+    DiscardUndo;
     Exit;
   end;
   G.Touch(True);
@@ -888,13 +972,16 @@ var
 begin
   G := CurrentGroup;
   if G = nil then Exit;
+  PushUndo('Edit group');
   if EditGroupDialog(Self, G, 'Edit group') then
   begin
     G.Touch(True);
     FillTree;
     FTree.Selected := FindNode(FTree, G);
     MarkDirty;
-  end;
+  end
+  else
+    DiscardUndo;
 end;
 
 procedure TMainForm.DeleteGroupClick(Sender: TObject);
@@ -912,6 +999,7 @@ begin
     mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
   Parent := TPwGroup(G.Parent);
   FTree.Selected := FindNode(FTree, Parent);
+  PushUndo('Delete group');
   FKdbx.DeleteGroup(G);
   FillTree;
   FTree.Selected := FindNode(FTree, Parent);
@@ -925,7 +1013,13 @@ begin
   G := CurrentGroup;
   if (G = nil) or (G.Parent = nil) then Exit;
   Target := PickGroupDialog(Self, FKdbx.Database.RootGroup, G, 'Move group to');
-  if (Target = nil) or not Target.MoveGroupHere(G) then Exit;
+  if Target = nil then Exit;
+  PushUndo('Move group');
+  if not Target.MoveGroupHere(G) then
+  begin
+    DiscardUndo;
+    Exit;
+  end;
   FillTree;
   FTree.Selected := FindNode(FTree, G);
   MarkDirty;
@@ -938,10 +1032,12 @@ var
 begin
   G := CurrentGroup;
   if G = nil then Exit;
+  PushUndo('Add entry');
   E := G.AddNewEntry;
   if not EditEntryDialog(Self, E, 'Add entry') then
   begin
     G.Entries.Remove(E);
+    DiscardUndo;
     Exit;
   end;
   E.Touch(True);
@@ -958,11 +1054,16 @@ begin
   Work := E.CloneDeep(False);
   try
     if EditEntryDialog(Self, Work, 'Edit entry') then
+    begin
+      PushUndo('Edit entry');
       if FKdbx.ApplyEntryEdit(E, Work) then
       begin
         ShowGroup(E);
         MarkDirty;
-      end;
+      end
+      else
+        DiscardUndo;
+    end;
   finally
     Work.Free;
   end;
@@ -976,6 +1077,7 @@ begin
   if E = nil then Exit;
   if MessageDlg(Format('Delete entry "%s"?', [E.Title]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
     Exit;
+  PushUndo('Delete entry');
   FKdbx.DeleteEntry(E);
   ShowGroup(nil);
   MarkDirty;
@@ -989,7 +1091,13 @@ begin
   E := CurrentEntry;
   if E = nil then Exit;
   Target := PickGroupDialog(Self, FKdbx.Database.RootGroup, nil, 'Move entry to');
-  if (Target = nil) or not Target.MoveEntryHere(E) then Exit;
+  if Target = nil then Exit;
+  PushUndo('Move entry');
+  if not Target.MoveEntryHere(E) then
+  begin
+    DiscardUndo;
+    Exit;
+  end;
   ShowGroup(nil);
   MarkDirty;
 end;
@@ -1000,6 +1108,7 @@ var
 begin
   E := CurrentEntry;
   if (E = nil) or not (E.Parent is TPwGroup) then Exit;
+  PushUndo('Duplicate entry');
   N := TPwGroup(E.Parent).AddNewEntry;
   N.AssignContent(E);
   N.Touch(True);
@@ -1134,10 +1243,16 @@ begin
   if E = nil then Exit;
   Work := E.CloneDeep(False);
   try
-    if AddAttachmentDialog(Self, Work) and FKdbx.ApplyEntryEdit(E, Work) then
+    if AddAttachmentDialog(Self, Work) then
     begin
-      ShowGroup(E);
-      MarkDirty;
+      PushUndo('Add attachment');
+      if FKdbx.ApplyEntryEdit(E, Work) then
+      begin
+        ShowGroup(E);
+        MarkDirty;
+      end
+      else
+        DiscardUndo;
     end;
   finally
     Work.Free;
@@ -1157,11 +1272,14 @@ begin
   Work := E.CloneDeep(False);
   try
     Work.RemoveBinary(Key);
+    PushUndo('Remove attachment');
     if FKdbx.ApplyEntryEdit(E, Work) then
     begin
       ShowGroup(E);
       MarkDirty;
-    end;
+    end
+    else
+      DiscardUndo;
   finally
     Work.Free;
   end;
@@ -1441,6 +1559,7 @@ end;
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
   FKdbx := TKdbxFile.Create;
+  FUndo := TUndoManager.Create;
   FSettings.LoadFromFile(SettingsFileName);
   FLastInput := GetTickCount64;
   FLockTimer := TTimer.Create(Self);
@@ -1461,6 +1580,7 @@ end;
 procedure TMainForm.FormDestroy(Sender: TObject);
 begin
   FKdbx.Free;
+  FUndo.Free;
 end;
 
 end.

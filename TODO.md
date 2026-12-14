@@ -18,7 +18,7 @@ Status: **done** / **partial** / **open**.
 
 | Feature | Status |
 |---|---|
-| Undo / redo of edits | open |
+| Undo / redo of edits | done (Edit > Undo/Redo, Ctrl+Z / Ctrl+Y, 50 steps, snapshots; UI not interactively tested) |
 | Auto-lock on inactivity / minimise / session lock | partial (implemented, UI not interactively tested; no lock on idle of other apps, no "exit instead of lock" options) |
 | Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |
 | Windows user account key component (DPAPI) | open |
