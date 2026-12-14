@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Auto-lock completed: Options > Security gained "Lock workspace after system idle time (seconds)" (global input idle via `GetLastInputInfo`, any program, in addition to app inactivity) and "Exit KeePass4D instead of locking the workspace" (applies to all automatic locks: inactivity, system idle, minimise, session lock; unsaved changes are saved like before, otherwise the program stays open). New keys `LockOnSystemIdleSeconds`, `ExitInsteadOfLock` in `KeePass4D.ini`. Options dialog enlarged. Test: `SettingsTest`. UI not interactively tested
+* Recycle bin: Edit > "Empty recycle bin..." and tree context menu on the recycle bin group (confirmation; permanently deletes contents, recorded in DeletedObjects, one undo step; `TKdbxFile.EmptyRecycleBin`); Database settings > General "Create recycle bin now" creates/registers the bin group on OK (tree refreshed, database settings changes are now undoable). Test: `RecycleBinTest`. UI not interactively tested
+
 * Fix: drag and drop in the entry list/group tree always showed the "not allowed" cursor, because `BeginDrag` sends a synthetic mouse-up that cleared the drag candidate (found by code review of the VCL source; fix not interactively tested)
 * Live external-change detection: on window activation and every 5 s (size/time check, hash only when those differ) the open file is compared with the state at load; dialog Reload / Ignore (explicit warning about unsaved changes), Ignore is remembered so it does not ask again until the file changes again (saving still asks before overwriting); reload reuses the session password/key (unlock dialog if they no longer fit), clears the undo stack and keeps group/entry selection. Option Options > Files "Detect changes to the open file made by other programs" (default on). Test: `SettingsTest`. UI not interactively tested
 

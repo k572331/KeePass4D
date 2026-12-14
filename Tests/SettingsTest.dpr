@@ -28,6 +28,7 @@ begin
 
   L.LoadFromFile(F);
   Check(L.AutoLockMinutes = 0, 'default lock off');
+  Check((L.LockOnSystemIdleSeconds = 0) and not L.ExitInsteadOfLock, 'default idle/exit off');
   Check(L.LockOnSessionLock, 'default session lock on');
   Check(L.ClipboardClearSeconds = 15, 'default clipboard');
 
@@ -47,6 +48,16 @@ begin
   L.LoadFromFile(F);
   Check(L.AutoLockMinutes = 0, 'clamp min');
   Check(L.ClipboardClearSeconds = MaxClipboardSeconds, 'clamp max');
+  S := TAppSettings.Default;
+  S.LockOnSystemIdleSeconds := 90;
+  S.ExitInsteadOfLock := True;
+  S.SaveToFile(F);
+  L.LoadFromFile(F);
+  Check((L.LockOnSystemIdleSeconds = 90) and L.ExitInsteadOfLock, 'idle/exit roundtrip');
+  S.LockOnSystemIdleSeconds := MaxSystemIdleSeconds + 5;
+  S.SaveToFile(F);
+  L.LoadFromFile(F);
+  Check(L.LockOnSystemIdleSeconds = MaxSystemIdleSeconds, 'idle clamp max');
 
   S := TAppSettings.Default;
   S.AddRecentFile('C:\a.kdbx');

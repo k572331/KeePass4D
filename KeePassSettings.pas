@@ -24,6 +24,8 @@ type
     AutoLockMinutes: Integer;      // 0 = no lock on inactivity
     LockOnMinimize: Boolean;
     LockOnSessionLock: Boolean;
+    LockOnSystemIdleSeconds: Integer; // 0 = no lock on global (system-wide) input idle
+    ExitInsteadOfLock: Boolean;    // automatic locking closes the program instead
     ClipboardClearSeconds: Integer; // 0 = never clear
     RecentFiles: TArray<string>;   // most recent first
     MaxRecentFiles: Integer;       // 0 = recent files list disabled
@@ -44,6 +46,7 @@ type
 const
   MaxAutoLockMinutes = 1440;
   MaxClipboardSeconds = 3600;
+  MaxSystemIdleSeconds = 86400;
   MaxRecentFilesLimit = 30;
 
 { KeePass4D.ini next to the EXE if present (portable), else %APPDATA%\KeePass4D. }
@@ -64,6 +67,8 @@ begin
   Result.AutoLockMinutes := 0;
   Result.LockOnMinimize := False;
   Result.LockOnSessionLock := True;
+  Result.LockOnSystemIdleSeconds := 0;
+  Result.ExitInsteadOfLock := False;
   Result.ClipboardClearSeconds := 15;
   Result.RecentFiles := nil;
   Result.MaxRecentFiles := 10;
@@ -78,6 +83,7 @@ end;
 procedure TAppSettings.Normalize;
 begin
   AutoLockMinutes := EnsureRange(AutoLockMinutes, 0, MaxAutoLockMinutes);
+  LockOnSystemIdleSeconds := EnsureRange(LockOnSystemIdleSeconds, 0, MaxSystemIdleSeconds);
   ClipboardClearSeconds := EnsureRange(ClipboardClearSeconds, 0, MaxClipboardSeconds);
   MaxRecentFiles := EnsureRange(MaxRecentFiles, 0, MaxRecentFilesLimit);
   if Length(RecentFiles) > MaxRecentFiles then
@@ -122,6 +128,8 @@ begin
     AutoLockMinutes := Ini.ReadInteger(SecSecurity, 'AutoLockMinutes', AutoLockMinutes);
     LockOnMinimize := Ini.ReadBool(SecSecurity, 'LockOnMinimize', LockOnMinimize);
     LockOnSessionLock := Ini.ReadBool(SecSecurity, 'LockOnSessionLock', LockOnSessionLock);
+    LockOnSystemIdleSeconds := Ini.ReadInteger(SecSecurity, 'LockOnSystemIdleSeconds', LockOnSystemIdleSeconds);
+    ExitInsteadOfLock := Ini.ReadBool(SecSecurity, 'ExitInsteadOfLock', ExitInsteadOfLock);
     ClipboardClearSeconds := Ini.ReadInteger(SecSecurity, 'ClipboardClearSeconds', ClipboardClearSeconds);
     MaxRecentFiles := Ini.ReadInteger(SecFiles, 'MaxRecentFiles', MaxRecentFiles);
     RememberLastDatabase := Ini.ReadBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);
@@ -159,6 +167,8 @@ begin
     Ini.WriteInteger(SecSecurity, 'AutoLockMinutes', AutoLockMinutes);
     Ini.WriteBool(SecSecurity, 'LockOnMinimize', LockOnMinimize);
     Ini.WriteBool(SecSecurity, 'LockOnSessionLock', LockOnSessionLock);
+    Ini.WriteInteger(SecSecurity, 'LockOnSystemIdleSeconds', LockOnSystemIdleSeconds);
+    Ini.WriteBool(SecSecurity, 'ExitInsteadOfLock', ExitInsteadOfLock);
     Ini.WriteInteger(SecSecurity, 'ClipboardClearSeconds', ClipboardClearSeconds);
     Ini.WriteInteger(SecFiles, 'MaxRecentFiles', MaxRecentFiles);
     Ini.WriteBool(SecFiles, 'RememberLastDatabase', RememberLastDatabase);

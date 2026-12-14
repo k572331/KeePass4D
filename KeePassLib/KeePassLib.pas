@@ -224,6 +224,9 @@ type
     procedure NewDatabase(const AName: string);
     /// Recycle bin group; created when missing and CreateIfMissing is set.
     function GetRecycleBin(CreateIfMissing: Boolean): TPwGroup;
+    { Permanently deletes everything inside the recycle bin (recorded as deleted objects);
+      returns the number of deleted entries and groups. The bin group itself is kept. }
+    function EmptyRecycleBin: Integer;
     /// Moves the entry/group to the recycle bin (if enabled and not already in it),
     /// otherwise deletes it permanently. Returns True if it was deleted permanently.
     function DeleteEntry(E: TPwEntry): Boolean;
@@ -2704,6 +2707,22 @@ begin
     FRecycleBinUUID := TGUID.Create(Result.Uuid.ToBytes);
     FRecycleBinChanged := NowUtc;
   end;
+end;
+
+function TKdbxFile.EmptyRecycleBin: Integer;
+var
+  Bin: TPwGroup;
+  Before: Integer;
+begin
+  Bin := GetRecycleBin(False);
+  if Bin = nil then Exit(0);
+  Before := FDatabase.DeletedObjects.Count;
+  while Bin.Entries.Count > 0 do
+    FDatabase.DeleteEntry(Bin.Entries[Bin.Entries.Count - 1]);
+  while Bin.Groups.Count > 0 do
+    FDatabase.DeleteGroup(Bin.Groups[Bin.Groups.Count - 1]);
+  Result := FDatabase.DeletedObjects.Count - Before;
+  if Result > 0 then Bin.Touch(True);
 end;
 
 function TKdbxFile.DeleteEntry(E: TPwEntry): Boolean;

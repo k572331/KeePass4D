@@ -50,7 +50,8 @@ var
   MemoDesc: TMemo;
   ChkBin, ChkItems, ChkSize: TCheckBox;
   CbBin, CbCipher, CbComp, CbFormat, CbKdf: TComboBox;
-  BtnCal: TButton;
+  BtnCal, BtnBin: TButton;
+  CreateBin: Boolean;
   Groups: TList<TPwGroup>;
   ColX, CtlW, I, BinIdx, OrigMajor: Integer;
   OrigIter, OrigMem, OrigRounds, OrigPar, OrigItems, OrigSizeMiB: string;
@@ -196,8 +197,12 @@ var
         K.RecycleBinUUID := TGUID.Empty;
       Chg := True;
     end;
+    if CreateBin and (SelBin = nil) and (K.GetRecycleBin(False) = nil) then
+    begin
+      K.GetRecycleBin(True);
+      Chg := True;
+    end;
 
-    if (CbCipher.ItemIndex = 1) <> K.UseChaCha20 then
     begin
       K.UseChaCha20 := CbCipher.ItemIndex = 1;
       Chg := True;
@@ -274,6 +279,7 @@ begin
   InitHandlers;
   InitApply;
   Done := False;
+  CreateBin := False;
   Changed := False;  Groups := TList<TPwGroup>.Create;
   F := NewDlg(AOwner, 'Database settings', 480, 440);
   try
@@ -322,6 +328,18 @@ begin
       if IsEqualGUID(GuidOf(Groups[I]), K.RecycleBinUUID) then
         BinIdx := I + 1;
     CbBin.ItemIndex := BinIdx;
+    BtnBin := AddButton(TabGen, 'Create recycle bin now', ColX, 246, 200,
+      procedure
+      begin
+        CreateBin := True;
+        ChkBin.Checked := True;
+        BtnBin.Enabled := False;
+        BtnBin.Caption := 'Recycle bin will be created';
+      end);
+    BtnBin.Width := Max(BtnBin.Width, F.Canvas.TextWidth('Recycle bin will be created') + 32);
+    BtnBin.Enabled := K.GetRecycleBin(False) = nil;
+    AddNote(TabGen, 'Creates the "Recycle Bin" group immediately when OK is pressed, instead of ' +
+      'when the first entry or group is deleted.', 8, 280, PageW - 24);
 
     // Security
     OrigMajor := K.TargetMajor;

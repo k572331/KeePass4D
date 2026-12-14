@@ -33,10 +33,10 @@ var
   Dlg: TForm;
   Pages: TPageControl;
   Tab: TTabSheet;
-  EdLock, EdClip, EdRecent: TEdit;
-  UdLock, UdClip, UdRecent: TUpDown;
-  LblLock, LblClip, LblRecent: TLabel;
-  ChkMin, ChkSession, ChkRemember, ChkOpenLast, ChkBackup, ChkWatch: TCheckBox;
+  EdLock, EdIdle, EdClip, EdRecent: TEdit;
+  UdLock, UdIdle, UdClip, UdRecent: TUpDown;
+  LblLock, LblIdle, LblClip, LblRecent: TLabel;
+  ChkMin, ChkSession, ChkExit, ChkRemember, ChkOpenLast, ChkBackup, ChkWatch: TCheckBox;
   Btn: TButton;
 
   function AddLabel(const Caption: string; X, Y: Integer): TLabel;
@@ -80,22 +80,25 @@ begin
     Dlg.BorderStyle := bsDialog;
     Dlg.Position := poOwnerFormCenter;
     Dlg.ClientWidth := 440;
-    Dlg.ClientHeight := 276;
+    Dlg.ClientHeight := 324;
 
     Pages := TPageControl.Create(Dlg);
     Pages.Parent := Dlg;
-    Pages.SetBounds(8, 8, 424, 222);
+    Pages.SetBounds(8, 8, 424, 270);
     Tab := TTabSheet.Create(Dlg);
     Tab.PageControl := Pages;
     Tab.Caption := 'Security';
 
     LblLock := AddLabel('Lock workspace after inactivity (minutes, 0 = never):', 16, 12);
     EdLock := AddSpin(LblLock, 30, MaxAutoLockMinutes, Settings.AutoLockMinutes, UdLock);
-    ChkMin := AddCheck('Lock workspace when minimizing the main window', 66, Settings.LockOnMinimize);
-    ChkSession := AddCheck('Lock workspace when the Windows session is locked', 94,
+    LblIdle := AddLabel('Lock workspace after system idle time (seconds, 0 = never):', 16, 62);
+    EdIdle := AddSpin(LblIdle, 80, MaxSystemIdleSeconds, Settings.LockOnSystemIdleSeconds, UdIdle);
+    ChkMin := AddCheck('Lock workspace when minimizing the main window', 114, Settings.LockOnMinimize);
+    ChkSession := AddCheck('Lock workspace when the Windows session is locked', 142,
       Settings.LockOnSessionLock);
-    LblClip := AddLabel('Clear clipboard after (seconds, 0 = never):', 16, 130);
-    EdClip := AddSpin(LblClip, 148, MaxClipboardSeconds, Settings.ClipboardClearSeconds, UdClip);
+    ChkExit := AddCheck('Exit KeePass4D instead of locking the workspace', 170, Settings.ExitInsteadOfLock);
+    LblClip := AddLabel('Clear clipboard after (seconds, 0 = never):', 16, 206);
+    EdClip := AddSpin(LblClip, 224, MaxClipboardSeconds, Settings.ClipboardClearSeconds, UdClip);
 
     Tab := TTabSheet.Create(Dlg);
     Tab.PageControl := Pages;
@@ -114,13 +117,13 @@ begin
     Btn.Caption := 'OK';
     Btn.Default := True;
     Btn.ModalResult := mrOk;
-    Btn.SetBounds(268, 240, 80, 26);
+    Btn.SetBounds(268, 288, 80, 26);
     Btn := TButton.Create(Dlg);
     Btn.Parent := Dlg;
     Btn.Caption := 'Cancel';
     Btn.Cancel := True;
     Btn.ModalResult := mrCancel;
-    Btn.SetBounds(352, 240, 80, 26);
+    Btn.SetBounds(352, 288, 80, 26);
 
     Result := Dlg.ShowModal = mrOk;
     if Result then
@@ -128,6 +131,8 @@ begin
       Settings.AutoLockMinutes := StrToIntDef(EdLock.Text, Settings.AutoLockMinutes);
       Settings.LockOnMinimize := ChkMin.Checked;
       Settings.LockOnSessionLock := ChkSession.Checked;
+      Settings.LockOnSystemIdleSeconds := StrToIntDef(EdIdle.Text, Settings.LockOnSystemIdleSeconds);
+      Settings.ExitInsteadOfLock := ChkExit.Checked;
       Settings.ClipboardClearSeconds := StrToIntDef(EdClip.Text, Settings.ClipboardClearSeconds);
       Settings.MaxRecentFiles := StrToIntDef(EdRecent.Text, Settings.MaxRecentFiles);
       Settings.RememberLastDatabase := ChkRemember.Checked;

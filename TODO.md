@@ -19,10 +19,10 @@ Status: **done** / **partial** / **open**.
 | Feature | Status |
 |---|---|
 | Undo / redo of edits | done (Edit > Undo/Redo, Ctrl+Z / Ctrl+Y, 50 steps, snapshots; UI not interactively tested) |
-| Auto-lock on inactivity / minimise / session lock | partial (implemented, UI not interactively tested; no lock on idle of other apps, no "exit instead of lock" options) |
+| Auto-lock on inactivity / minimise / session lock / system idle, exit instead of lock | done (implemented, UI not interactively tested; settings covered by `SettingsTest`) |
 | Configurable clipboard timeout (currently fixed) | done (Options > Security; other options tabs still open) |
 | Windows user account key component (DPAPI) | open |
-| Empty recycle bin, recycle bin options, create bin if missing in settings | partial (options in Database settings; empty/create open) |
+| Empty recycle bin, recycle bin options, create bin if missing in settings | done (Edit > Empty recycle bin, tree context menu, "Create recycle bin now" in Database settings; UI not interactively tested; logic covered by `RecycleBinTest`) |
 | Entry history UI: restore / delete history items (view, restore, delete, delete all, undoable; UI not interactively tested) | done |
 | Database settings dialog (name, description, cipher, KDF parameters, history limits, recycle bin) | done |
 | File locking / detect external change before save, backup of previous file (change check + overwrite/save as/cancel dialog, optional .bak; no file locking; UI not interactively tested) | done |

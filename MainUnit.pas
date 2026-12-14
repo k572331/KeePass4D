@@ -69,7 +69,7 @@ type
     FEntryPopup, FTreePopup: TPopupMenu;
     FPmEntry: array of TMenuItem;
     FPmGroup: array of TMenuItem;
-    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings: TMenuItem;
+    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings, FMiEmptyBin, FPmEmptyBin: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
@@ -169,6 +169,7 @@ type
     procedure SaveAsClick(Sender: TObject);
     procedure ChangeKeyClick(Sender: TObject);
     procedure DbSettingsClick(Sender: TObject);
+    procedure EmptyRecycleBinClick(Sender: TObject);
     procedure CloseClick(Sender: TObject);
     procedure ExitClick(Sender: TObject);
     procedure AddGroupClick(Sender: TObject);
@@ -216,6 +217,18 @@ function KpWtsRegister(hWnd: HWND; Flags: DWORD): BOOL; stdcall;
   external 'wtsapi32.dll' name 'WTSRegisterSessionNotification';
 function KpWtsUnregister(hWnd: HWND): BOOL; stdcall;
   external 'wtsapi32.dll' name 'WTSUnRegisterSessionNotification';
+
+// Milliseconds since the last keyboard/mouse input of the whole session (any program).
+function SystemIdleMs: UInt64;
+var
+  Info: TLastInputInfo;
+begin
+  Info.cbSize := SizeOf(Info);
+  if GetLastInputInfo(Info) then
+    Result := DWORD(GetTickCount - Info.dwTime)
+  else
+    Result := 0;
+end;
 
 function FormatTime(T: TDateTime): string;
 begin
@@ -836,6 +849,7 @@ begin
   FMiGroup[1] := AddMenuItem(M, 'Edit g&roup...', EditGroupClick);
   FMiGroup[2] := AddMenuItem(M, 'Delete gr&oup', DeleteGroupClick);
   FMiGroup[3] := AddMenuItem(M, 'Move group...', MoveGroupClick);
+  FMiEmptyBin := AddMenuItem(M, 'Empty recycle &bin...', EmptyRecycleBinClick);
   AddMenuItem(M, '-', nil);
   FMiEntry[0] := AddMenuItem(M, 'Add &entry...', AddEntryClick, ShortCut(VK_INSERT, []));
   FMiEntry[1] := AddMenuItem(M, '&Edit entry...', EditEntryClick, ShortCut(VK_RETURN, []));
@@ -872,6 +886,7 @@ begin
   FMiFind.Enabled := Open;
   FMiClearSearch.Enabled := Open and FSearchActive;
   for M in FMiGroup do M.Enabled := Open;
+  FMiEmptyBin.Enabled := Open;
   for M in FMiEntry do M.Enabled := Open and (CurrentGroup <> nil);
   FMiEntry[1].Enabled := HasEntry;
   FMiEntry[2].Enabled := HasEntry;
@@ -1156,13 +1171,47 @@ begin
 end;
 
 procedure TMainForm.DbSettingsClick(Sender: TObject);
+var
+  Sel: TPwGroup;
 begin
   if not FKdbx.IsOpen then Exit;
+  Sel := CurrentGroup;
+  PushUndo('Database settings');
   if DatabaseSettingsDialog(Self, FKdbx) then
   begin
+    FillTree;
+    FTree.Selected := FindNode(FTree, Sel);
     MarkDirty;
     UpdateUi;
+  end
+  else
+    DiscardUndo;
+end;
+
+procedure TMainForm.EmptyRecycleBinClick(Sender: TObject);
+var
+  Bin: TPwGroup;
+  Sel: TPwGroup;
+begin
+  if not FKdbx.IsOpen then Exit;
+  Bin := FKdbx.GetRecycleBin(False);
+  if (Bin = nil) or ((Bin.Entries.Count = 0) and (Bin.Groups.Count = 0)) then
+  begin
+    MessageDlg('The recycle bin is empty.', mtInformation, [mbOk], 0);
+    Exit;
   end;
+  if MessageDlg('Permanently delete all entries and groups in the recycle bin?' + sLineBreak +
+    'This can be undone with Edit > Undo until the database is closed.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  Sel := CurrentGroup;
+  if (Sel <> nil) and (Sel <> Bin) and Sel.IsDescendantOf(Bin) then Sel := Bin;
+  FTree.Selected := FindNode(FTree, Bin);
+  PushUndo('Empty recycle bin');
+  FKdbx.EmptyRecycleBin;
+  FillTree;
+  FTree.Selected := FindNode(FTree, Sel);
+  ShowGroup(nil);
+  MarkDirty;
 end;
 
 procedure TMainForm.SaveAsClick(Sender: TObject);
@@ -1409,6 +1458,8 @@ begin
   FPmGroup[3] := AddPopupItem(FTreePopup, '&Move group...', MoveGroupClick);
   AddPopupItem(FTreePopup, '-', nil);
   FPmGroup[4] := AddPopupItem(FTreePopup, 'Add &entry...', AddEntryClick);
+  AddPopupItem(FTreePopup, '-', nil);
+  FPmEmptyBin := AddPopupItem(FTreePopup, 'Empty recycle &bin...', EmptyRecycleBinClick);
   FTree.PopupMenu := FTreePopup;
   FTree.OnMouseDown := TreeMouseDown;
 end;
@@ -1480,6 +1531,7 @@ begin
   FPmGroup[2].Enabled := NotRoot;
   FPmGroup[3].Enabled := NotRoot;
   FPmGroup[4].Enabled := HasGroup;
+  FPmEmptyBin.Visible := HasGroup and (CurrentGroup = FKdbx.GetRecycleBin(False));
 end;
 
 procedure TMainForm.AttSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
@@ -1908,7 +1960,9 @@ begin
   end;
   if FLocked or FUnlocking or not FKdbx.IsOpen then Exit;
   if FPendingLock or ((FSettings.AutoLockMinutes > 0) and
-    (GetTickCount64 - FLastInput >= UInt64(FSettings.AutoLockMinutes) * 60000)) then
+    (GetTickCount64 - FLastInput >= UInt64(FSettings.AutoLockMinutes) * 60000)) or
+    ((FSettings.LockOnSystemIdleSeconds > 0) and
+    (SystemIdleMs >= UInt64(FSettings.LockOnSystemIdleSeconds) * 1000)) then
     LockWorkspace(True);
 end;
 
@@ -1947,6 +2001,12 @@ begin
     end
     else if not ConfirmDiscard then
       Exit;
+  end;
+  if Auto and FSettings.ExitInsteadOfLock then
+  begin
+    FPendingLock := False;
+    Close;
+    Exit(True);
   end;
   FPendingLock := False;
   if FFileName = '' then
