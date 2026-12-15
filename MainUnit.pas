@@ -1388,6 +1388,18 @@ begin
         Exit;
       end;
     end;
+    if (Stats.GroupsDeleted + Stats.EntriesDeleted > 0) and
+      (MessageDlg(Stats.Summary + sLineBreak + sLineBreak +
+        'The merge would delete existing groups/entries (deletion records found). Apply the merge anyway?',
+        mtWarning, [mbYes, mbNo], 0) <> mrYes) then
+    begin
+      Bin := FKdbx.RecycleBinUUID;
+      FUndo.Undo(FKdbx.Database, Bin);
+      FUndo.Discard;
+      FillTree;
+      UpdateUi;
+      Exit;
+    end;
     if Stats.Changed then
     begin
       FSearchActive := False;
