@@ -70,6 +70,7 @@ type
     FPmEntry: array of TMenuItem;
     FPmGroup: array of TMenuItem;
     FMiMerge, FMiSync, FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings, FMiEmptyBin, FPmEmptyBin: TMenuItem;
+    FMiImport, FMiExport: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
@@ -167,6 +168,8 @@ type
     procedure OpenClick(Sender: TObject);
     procedure SaveClick(Sender: TObject);
     procedure SaveAsClick(Sender: TObject);
+    procedure ImportClick(Sender: TObject);
+    procedure ExportClick(Sender: TObject);
     procedure ChangeKeyClick(Sender: TObject);
     procedure DbSettingsClick(Sender: TObject);
     procedure EmptyRecycleBinClick(Sender: TObject);
@@ -208,7 +211,7 @@ implementation
 
 uses
   Winapi.ShellAPI, KeePassLib.Keys, System.StrUtils, System.DateUtils, EditUnit, DbSettingsUnit, PwGenUnit, OptionsUnit,
-  KeePassLib.History, FileSafetyUnit;
+  KeePassLib.History, FileSafetyUnit, ImportExportUnit;
 
 function FindNode(Tree: TTreeView; G: TPwGroup): TTreeNode; forward;
 
@@ -836,6 +839,9 @@ begin
   FMiChangeKey := AddMenuItem(M, 'Change &master key...', ChangeKeyClick, ShortCut(Ord('M'), [ssCtrl, ssShift]));
   FMiDbSettings := AddMenuItem(M, 'Database &settings...', DbSettingsClick);
   AddMenuItem(M, '-', nil);
+  FMiImport := AddMenuItem(M, '&Import...', ImportClick);
+  FMiExport := AddMenuItem(M, '&Export...', ExportClick);
+  AddMenuItem(M, '-', nil);
   FMiLock := AddMenuItem(M, '&Lock workspace', LockClick, ShortCut(Ord('L'), [ssCtrl]));
   FMiClose := AddMenuItem(M, '&Close database', CloseClick);
   AddMenuItem(M, '-', nil);
@@ -886,6 +892,8 @@ begin
   FMiSaveAs.Enabled := Open;
   FMiMerge.Enabled := Open;
   FMiSync.Enabled := Open;
+  FMiImport.Enabled := Open;
+  FMiExport.Enabled := Open;
   FMiChangeKey.Enabled := Open;
   FMiDbSettings.Enabled := Open;
   FMiClose.Enabled := Open;
@@ -1225,6 +1233,29 @@ begin
   FTree.Selected := FindNode(FTree, Sel);
   ShowGroup(nil);
   MarkDirty;
+end;
+
+procedure TMainForm.ImportClick(Sender: TObject);
+var
+  Target: TPwGroup;
+begin
+  if not FKdbx.IsOpen then Exit;
+  Target := CurrentGroup;
+  if Target = nil then Target := FKdbx.Database.RootGroup;
+  if RunImport(Self, FKdbx, Target,
+    procedure begin PushUndo('Import') end,
+    procedure begin DiscardUndo end) then
+  begin
+    FillTree;
+    FTree.Selected := FindNode(FTree, Target);
+    ShowGroup(nil);
+    MarkDirty;
+  end;
+end;
+
+procedure TMainForm.ExportClick(Sender: TObject);
+begin
+  if FKdbx.IsOpen then RunExport(Self, FKdbx, CurrentGroup);
 end;
 
 procedure TMainForm.SaveAsClick(Sender: TObject);

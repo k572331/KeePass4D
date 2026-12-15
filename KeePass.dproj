@@ -130,6 +130,9 @@
         <DCCReference Include="KeePassLib\KeePassLib.Merge.pas"/>
         <DCCReference Include="Forms\ColumnsUnit.pas"/>
         <DCCReference Include="Forms\EntryListUi.pas"/>
+        <DCCReference Include="Forms\ImportExportUnit.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Export.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Import.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Undo.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.PwGen.pas"/>
         <DCCReference Include="Forms\PwGenUnit.pas"/>

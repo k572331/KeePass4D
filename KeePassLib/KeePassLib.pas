@@ -95,6 +95,7 @@ type
     FColorSet: Boolean;
     FLoadedVersion: UInt32;
     FIsOpen: Boolean;
+    FPlainXml: Boolean;
     function GetGenerator: string;
     procedure SetGenerator(const Value: string);
     function GetName: string;
@@ -223,6 +224,11 @@ type
     /// if either is selected the file is written as 4.1 (see VersionUpgraded).
     procedure SaveToStream(const APassword: string; Stream: TStream; const AKeyFile: string = '');
     procedure SaveToFile(const APassword: string; const FileName: string; const AKeyFile: string = '');
+    /// Writes the database as unencrypted KeePass XML 2.x (no protected values,
+    /// binaries in Meta/Binaries), the format of KeePass "KeePass XML (2.x)" export.
+    procedure SaveXmlToStream(Stream: TStream);
+    /// Closes the current database and loads unencrypted KeePass XML 2.x.
+    procedure LoadXmlFromStream(Stream: TStream);
     function GetSHA256(const Data: TBytes): TBytes;
     /// Closes the current database and starts an empty one (AES-256, GZip, Argon2d).
     procedure NewDatabase(const AName: string);
@@ -406,6 +412,23 @@ begin
     end
     else
       DecryptProtectedValues(C, Stream);
+  end;
+end;
+
+// Plain XML (no inner stream): values are text, the Protected flag is dropped.
+procedure ClearProtectedFlags(Node: IXMLNode);
+var
+  I: Integer;
+  C: IXMLNode;
+begin
+  for I := 0 to Node.ChildNodes.Count - 1 do
+  begin
+    C := Node.ChildNodes[I];
+    if C.NodeType <> ntElement then
+      Continue;
+    if IsTrueAttr(C, 'Protected') then
+      C.Attributes['Protected'] := 'False';
+    ClearProtectedFlags(C);
   end;
 end;
 
@@ -903,7 +926,11 @@ var
   C: IXMLNode;
   Hash: TBytes;
 begin
+  Inner := nil;
   case FInnerRandomStreamID of
+    0: if not FPlainXml then
+         raise EKdbxError.CreateFmt('Unsupported inner random stream algorithm (ID %d).',
+           [FInnerRandomStreamID]);
     2: Inner := TSalsa20.Create(SHA256(FInnerStreamKey),
          TBytes.Create($E8, $30, $09, $4B, $97, $20, $5D, $2A));
     3:
@@ -932,7 +959,10 @@ begin
     if Meta = nil then
       raise EKdbxError.Create(SFailedToParseKeePassXml);
 
-    DecryptProtectedValues(Root, Inner);
+    if FPlainXml then
+      ClearProtectedFlags(Root)
+    else
+      DecryptProtectedValues(Root, Inner);
   finally
     Inner.Free;
   end;
@@ -1822,6 +1852,7 @@ type
     FPoolIdx: TDictionary<string, Integer>;
     FProtect: TMemoryProtection;
   public
+    Plain: Boolean;
     constructor Create(AStream: TKeyStream; APool: TList<TProtectedBinary>;
       AProtect: TMemoryProtection);
     destructor Destroy; override;
@@ -2064,7 +2095,7 @@ procedure TXmlOut.WriteValue(const V: TProtectedValue; Force: Boolean);
 var
   B: TBytes;
 begin
-  if V.IsProtected or Force then
+  if (V.IsProtected or Force) and not Plain then
   begin
     B := V.GetBytes;
     if Length(B) > 0 then
@@ -2228,13 +2259,14 @@ var
 begin
   O := TXmlOut.Create(Inner, Pool, FMemoryProtection);
   try
+    O.Plain := FPlainXml;
     if FVersion < FileVersion4 then
       Collect(FDatabase.RootGroup);
     O.Raw('<?xml version="1.0" encoding="utf-8" standalone="yes"?>'#10);
     O.Open('KeePassFile');
     O.Open('Meta');
     O.Elem('Generator', IfThen(FGenerator = '', 'KeePass4D', FGenerator));
-    if FVersion < FileVersion4 then
+    if (FVersion < FileVersion4) and not FPlainXml then
       O.Elem('HeaderHash', O.B64(FHashOfHeader));
     O.ElemTime('SettingsChanged', TTimeZone.Local.ToUniversalTime(Now));
     O.Elem('DatabaseName', FName);
@@ -2301,11 +2333,11 @@ begin
         BinData := Pool[I].GetBytes;
         if FCompressionAlgorithm = TPwCompressionAlgorithm.GZip then
           BinData := GzipBytes(BinData);
-        if Pool[I].IsProtected and (Length(BinData) > 0) then
+        if Pool[I].IsProtected and (Length(BinData) > 0) and not FPlainXml then
           Inner.XorBuffer(BinData);
         O.Raw('<Binary ID="' + IntToStr(I) + '"' +
           IfThen(FCompressionAlgorithm = TPwCompressionAlgorithm.GZip, ' Compressed="True"', '') +
-          IfThen(Pool[I].IsProtected, ' Protected="True"', '') + '>' + O.B64(BinData) +
+          IfThen(Pool[I].IsProtected and not FPlainXml, ' Protected="True"', '') + '>' + O.B64(BinData) +
           '</Binary>'#10);
       end;
       O.CloseTag('Binaries');
@@ -2983,6 +3015,59 @@ begin
     Exit;
   FKdfParams := nil;
   FKdfUuid := TPwUuid.FromHex(IfThen(Value, UuidKdfArgon2d, UuidKdfAes));
+end;
+
+procedure TKdbxFile.SaveXmlToStream(Stream: TStream);
+var
+  OldVersion: UInt32;
+  OldCompression: TPwCompressionAlgorithm;
+  Pool: TList<TProtectedBinary>;
+  Bytes: TBytes;
+begin
+  OldVersion := FVersion;
+  OldCompression := FCompressionAlgorithm;
+  Pool := TList<TProtectedBinary>.Create;
+  try
+    // Version 0 / no compression selects the KDBX 3 style binary pool in Meta.
+    FVersion := 0;
+    FCompressionAlgorithm := TPwCompressionAlgorithm.None;
+    FPlainXml := True;
+    try
+      Bytes := TEncoding.UTF8.GetBytes(SerializeXml(nil, Pool));
+    finally
+      FPlainXml := False;
+      FVersion := OldVersion;
+      FCompressionAlgorithm := OldCompression;
+    end;
+  finally
+    Pool.Free;
+  end;
+  if Length(Bytes) > 0 then
+    Stream.WriteBuffer(Bytes[0], Length(Bytes));
+end;
+
+procedure TKdbxFile.LoadXmlFromStream(Stream: TStream);
+var
+  Bytes: TBytes;
+  Count: Int64;
+begin
+  Close;
+  Count := Stream.Size - Stream.Position;
+  SetLength(Bytes, Count);
+  if Count > 0 then
+    Stream.ReadBuffer(Bytes[0], Count);
+  FPlainXml := True;
+  try
+    try
+      Deserialize(Bytes, 0);
+      FIsOpen := True;
+    except
+      Close;
+      raise;
+    end;
+  finally
+    FPlainXml := False;
+  end;
 end;
 
 procedure TKdbxFile.SaveToFile(const APassword, FileName, AKeyFile: string);

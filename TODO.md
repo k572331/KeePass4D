@@ -32,7 +32,8 @@ Status: **done** / **partial** / **open**.
 
 | Feature | Status |
 |---|---|
-| Import / export: CSV, KeePass XML, KDBX 1.x/2.x (KDB) | open |
+| Import / export: CSV, KeePass XML | done (File > Import/Export, HTML export, column mapping, undoable; UI not interactively tested; logic covered by `ImportExportTest`) |
+| Import / export: KDB 1.x and other third-party formats | open |
 | KDB (KeePass 1.x) read/write, ArcFour inner stream | open |
 | TOTP / HMAC-OTP (KeePass 2.62 entry fields) | open |
 | Auto-Type (global hotkey, sequences, window matching) | open |
@@ -61,5 +62,5 @@ Status: **done** / **partial** / **open**.
 
 ## Tests
 
-* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`, `EntryListTest`, `MergeTest`
+* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`, `EntryListTest`, `MergeTest`, `ImportExportTest`
 * Open: automated test runner script, interactive UI tests (dialogs/context menus not tested by hand), CI
