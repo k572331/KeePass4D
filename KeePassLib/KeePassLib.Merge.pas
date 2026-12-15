@@ -958,6 +958,19 @@ begin
   MaintainBackups(FTarget.RootGroup, MaxItems, MaxSize);
 end;
 
+// Items without UUID (e.g. from foreign writers) would all be treated as the same object.
+procedure EnsureUuids(G: TPwGroup);
+var
+  E: TPwEntry;
+  S: TPwGroup;
+begin
+  if G.Uuid.IsEmpty then G.Uuid := TPwUuid.NewRandom;
+  for E in G.Entries do
+    if E.Uuid.IsEmpty then E.Uuid := TPwUuid.NewRandom;
+  for S in G.Groups do
+    EnsureUuids(S);
+end;
+
 function MergeDatabases(Target, Source: TPwDatabase; Method: TPwMergeMethod;
   MaxHistoryItems: Integer; MaxHistorySize: Int64): TMergeStats;
 var
@@ -966,6 +979,8 @@ begin
   Result := Default(TMergeStats);
   if (Method = mmNone) or (Target = Source) then
     Exit;
+  EnsureUuids(Target.RootGroup);
+  EnsureUuids(Source.RootGroup);
   M := TMerger.Create(Target, Source, Method);
   try
     M.Run(MaxHistoryItems, MaxHistorySize);

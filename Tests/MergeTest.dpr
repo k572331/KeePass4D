@@ -443,9 +443,269 @@ begin
   end;
 end;
 
+function HasTitle(G: TPwGroup; const Title: string): Boolean;
+var
+  E: TPwEntry;
+  S: TPwGroup;
+begin
+  for E in G.Entries do
+    if E.Title = Title then Exit(True);
+  for S in G.Groups do
+    if HasTitle(S, Title) then Exit(True);
+  Result := False;
+end;
+
+procedure TestFiles;
+var
+  A, B, A2, B2: TKdbxFile;
+  Dir, FA, FB: string;
+  S: TMergeStats;
+
+  procedure Fill(K: TKdbxFile; const Prefix: string);
+  var
+    G: TPwGroup;
+  begin
+    K.NewDatabase(Prefix);
+    K.Database.RootGroup.Uuid := TPwUuid.NewRandom;
+    K.Database.RootGroup.AddNewEntry.Title := Prefix + '-root';
+    G := K.Database.RootGroup.AddNewGroup(Prefix + '-grp');
+    G.AddNewEntry.Title := Prefix + '-sub';
+  end;
+
+begin
+  Dir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP'));
+  FA := Dir + 'mergetest_a.kdbx';
+  FB := Dir + 'mergetest_b.kdbx';
+  A := TKdbxFile.Create;
+  B := TKdbxFile.Create;
+  A2 := TKdbxFile.Create;
+  B2 := TKdbxFile.Create;
+  try
+    // independent databases (different root UUIDs), merged after a file round trip
+    Fill(A, 'A');
+    Fill(B, 'B');
+    A.SaveToFile('pw', FA, '');
+    B.SaveToFile('pw', FB, '');
+    A2.LoadFromFile('pw', FA, True, '');
+    B2.LoadFromFile('pw', FB, True, '');
+    S := MergeKdbx(A2, B2, mmSynchronize);
+    Check(A2.Database.RootGroup.EntryCount = 4, 'files: independent DBs: all 4 entries present, got ' +
+      IntToStr(A2.Database.RootGroup.EntryCount));
+    Check(HasTitle(A2.Database.RootGroup, 'A-root'), 'files: own entry kept');
+    Check(HasTitle(A2.Database.RootGroup, 'B-sub'), 'files: foreign subgroup entry added');
+    Check(B2.Database.RootGroup.EntryCount = 2, 'files: source untouched');
+    Check(S.Changed, 'files: changed');
+    A2.SaveToFile('pw', FA, '');
+    A2.LoadFromFile('pw', FA, True, '');
+    Check(A2.Database.RootGroup.EntryCount = 4, 'files: merged result survives save/load');
+    // copy of a database plus independent changes on both sides
+    B2.LoadFromFile('pw', FB, True, '');
+    B2.SaveToFile('pw', FA, '');
+    A2.LoadFromFile('pw', FA, True, '');
+    A2.Database.RootGroup.AddNewEntry.Title := 'only-A';
+    B2.Database.RootGroup.AddNewEntry.Title := 'only-B';
+    S := MergeKdbx(A2, B2, mmSynchronize);
+    Check(A2.Database.RootGroup.EntryCount = 4, 'files: copy: both additions present, got ' +
+      IntToStr(A2.Database.RootGroup.EntryCount));
+    // items without UUID must not be treated as one and the same object
+    B2.Database.RootGroup.AddEntry.Title := 'nouuid-B';
+    A2.Database.RootGroup.AddEntry.Title := 'nouuid-A';
+    MergeKdbx(A2, B2, mmSynchronize);
+    Check(HasTitle(A2.Database.RootGroup, 'nouuid-A') and HasTitle(A2.Database.RootGroup, 'nouuid-B'),
+      'files: entries without UUID are kept apart');
+  finally
+    A.Free;
+    B.Free;
+    A2.Free;
+    B2.Free;
+    DeleteFile(FA);
+    DeleteFile(FB);
+  end;
+end;
+
+procedure TestCopyScenario;
+var
+  Base, A, B: TKdbxFile;
+  Dir, FA, FB: string;
+  G1, G2: TPwGroup;
+  E: TPwEntry;
+  S: TMergeStats;
+  Missing: string;
+
+  function Chk(K: TKdbxFile; const Title: string): Boolean;
+  begin
+    Result := HasTitle(K.Database.RootGroup, Title);
+    if not Result then Missing := Missing + Title + ' ';
+  end;
+
+begin
+  Dir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP'));
+  FA := Dir + 'mergetest_c.kdbx';
+  FB := Dir + 'mergetest_d.kdbx';
+  Base := TKdbxFile.Create;
+  A := TKdbxFile.Create;
+  B := TKdbxFile.Create;
+  try
+    Base.NewDatabase('Base');
+    G1 := Base.Database.RootGroup.AddNewGroup('G1');
+    G2 := Base.Database.RootGroup.AddNewGroup('G2');
+    G1.AddNewEntry.Title := 'e1';
+    G1.AddNewEntry.Title := 'e2';
+    G2.AddNewEntry.Title := 'e3';
+    Base.Database.RootGroup.AddNewEntry.Title := 'e0';
+    Base.SaveToFile('pw', FA, '');
+    Base.SaveToFile('pw', FB, '');
+    A.LoadFromFile('pw', FA, True, '');
+    B.LoadFromFile('pw', FB, True, '');
+    Sleep(1100);
+    A.Database.RootGroup.FindGroup(G1.Uuid).AddNewEntry.Title := 'a1';
+    for E in A.Database.RootGroup.FindGroup(G1.Uuid).Entries do
+      if E.Title = 'e2' then
+      begin
+        E.Title := 'e2-A';
+        E.Touch(True);
+      end;
+    B.Database.RootGroup.FindGroup(G2.Uuid).AddNewEntry.Title := 'b1';
+    B.DeleteEntry(B.Database.RootGroup.FindGroup(G1.Uuid).Entries[0]);
+    S := MergeKdbx(A, B, mmSynchronize);
+    Missing := '';
+    Chk(A, 'a1'); Chk(A, 'b1'); Chk(A, 'e2-A'); Chk(A, 'e3'); Chk(A, 'e0'); Chk(A, 'e1');
+    Check(Missing = '', 'copy scenario: missing after merge: ' + Missing + '/ ' + S.Summary);
+  finally
+    Base.Free;
+    A.Free;
+    B.Free;
+    DeleteFile(FA);
+    DeleteFile(FB);
+  end;
+end;
+
+procedure TestRandom;
+var
+  Iter, Step, N, Clock: Integer;
+  A, B: TPwDatabase;
+  Gs: TList<TPwGroup>;
+  Ids: TList<Integer>;
+  Side: TPwDatabase;
+  Nxt: Integer;
+
+  procedure Collect(G: TPwGroup);
+  var
+    S: TPwGroup;
+  begin
+    Gs.Add(G);
+    for S in G.Groups do
+      Collect(S);
+  end;
+
+  procedure Op(Db: TPwDatabase);
+  var
+    G, Dst: TPwGroup;
+    E: TPwEntry;
+    All: TList<TPwEntry>;
+    Kind: Integer;
+  begin
+    Gs.Clear;
+    Collect(Db.RootGroup);
+    G := Gs[Random(Gs.Count)];
+    Kind := Random(4);
+    Inc(Clock);
+    case Kind of
+      0:
+        begin
+          Inc(Nxt);
+          MkEntry(G, Nxt, 'N' + IntToStr(Nxt), Clock);
+          Ids.Add(Nxt);
+        end;
+      1:
+        begin
+          Inc(Nxt);
+          Dst := MkGroup(G, Nxt, 'GN' + IntToStr(Nxt));
+          Dst.Times.LastModificationTime := T(Clock);
+          Dst.Times.LocationChanged := T(Clock);
+        end;
+      2, 3:
+        begin
+          All := TList<TPwEntry>.Create;
+          try
+            for Dst in Gs do
+              All.AddRange(Dst.Entries);
+            if All.Count = 0 then Exit;
+            E := All[Random(All.Count)];
+            if Kind = 2 then
+            begin
+              E.Title := E.Title + 'x';
+              E.Times.LastModificationTime := T(Clock);
+            end
+            else
+            begin
+              Dst := Gs[Random(Gs.Count)];
+              if Dst <> E.Parent then
+              begin
+                Dst.MoveEntryHere(E);
+                E.Times.LocationChanged := T(Clock);
+              end;
+            end;
+          finally
+            All.Free;
+          end;
+        end;
+    end;
+  end;
+
+  function Count(Db: TPwDatabase; Id: Integer): Boolean;
+  begin
+    Result := Db.RootGroup.FindEntry(U(Id)) <> nil;
+  end;
+
+begin
+  RandSeed := 12345;
+  Gs := TList<TPwGroup>.Create;
+  Ids := TList<Integer>.Create;
+  try
+    for Iter := 1 to 300 do
+    begin
+      A := MakeBase;
+      B := MakeBase;
+      try
+        Ids.Clear;
+        Ids.Add(10);
+        Ids.Add(11);
+        Nxt := 100;
+        Clock := 100;
+        for Step := 1 to 12 do
+        begin
+          if Random(2) = 0 then Side := A else Side := B;
+          Op(Side);
+        end;
+        MergeDatabases(A, B, mmSynchronize);
+        for N in Ids do
+          if not Count(A, N) then
+          begin
+            Check(False, 'random iter ' + IntToStr(Iter) + ': entry ' + IntToStr(N) + ' lost');
+            Break;
+          end;
+        MergeDatabases(B, A, mmSynchronize);
+        MergeDatabases(A, B, mmSynchronize);
+        Check(A.RootGroup.EntryCount = B.RootGroup.EntryCount,
+          'random iter ' + IntToStr(Iter) + ': entry counts differ after sync');
+      finally
+        A.Free;
+        B.Free;
+      end;
+    end;
+  finally
+    Gs.Free;
+    Ids.Free;
+  end;
+end;
+
 begin
   CoInitialize(nil);
   try
+    TestRandom;
+    TestCopyScenario;
+    TestFiles;
     TestNewItems;
     TestChanged;
     TestMethods;
