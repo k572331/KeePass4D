@@ -460,6 +460,8 @@ var
   A, B, A2, B2: TKdbxFile;
   Dir, FA, FB: string;
   S: TMergeStats;
+  Del: TPwDeletedObject;
+  I: Integer;
 
   procedure Fill(K: TKdbxFile; const Prefix: string);
   var
@@ -513,6 +515,15 @@ begin
     MergeKdbx(A2, B2, mmSynchronize);
     Check(HasTitle(A2.Database.RootGroup, 'nouuid-A') and HasTitle(A2.Database.RootGroup, 'nouuid-B'),
       'files: entries without UUID are kept apart');
+    // deletion records of an unrelated database must not delete anything
+    S := Default(TMergeStats);
+    Del.Uuid := TPwUuid.NewRandom;
+    Del.DeletionTime := Now + 1;
+    B2.Database.DeletedObjects.Add(Del);
+    I := A2.Database.RootGroup.EntryCount;
+    S := MergeKdbx(A2, B2, mmSynchronize);
+    Check((S.EntriesDeleted = 0) and (S.GroupsDeleted = 0) and (A2.Database.RootGroup.EntryCount = I),
+      'files: unrelated deletion records delete nothing');
   finally
     A.Free;
     B.Free;
