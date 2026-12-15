@@ -241,6 +241,11 @@ type
     function ApplyEntryEdit(Target, Edited: TPwEntry): Boolean;
     /// Call after the master key (password/key file) was changed.
     procedure MasterKeyChangedNow;
+    /// Like PwDatabase.MergeInDbProperties: takes name, description, default user
+    /// name, recycle bin and entry template settings and custom data from Source
+    /// when they are newer (all of them when Force is set). Call after the groups
+    /// were merged, because the group UUIDs are validated.
+    procedure MergeMetaFrom(Source: TKdbxFile; Force: Boolean);
     destructor Destroy; override;
   end;
 
@@ -2715,6 +2720,65 @@ begin
     FRecycleBinUUID := TGUID.Create(Result.Uuid.ToBytes);
     FRecycleBinChanged := NowUtc;
   end;
+end;
+
+procedure TKdbxFile.MergeMetaFrom(Source: TKdbxFile; Force: Boolean);
+var
+  PrefBin, AltBin, PrefTpl, AltTpl: TGUID;
+  Pair: TPair<string, string>;
+
+  function Valid(const G: TGUID): Boolean;
+  begin
+    Result := not IsEqualGUID(G, TGUID.Empty) and
+      (FDatabase.RootGroup.FindGroup(TPwUuid.FromBytes(G.ToByteArray)) <> nil);
+  end;
+
+begin
+  if Force or (Source.FNameChanged > FNameChanged) then
+  begin
+    FName := Source.FName;
+    FNameChanged := Source.FNameChanged;
+  end;
+  if Force or (Source.FDescriptionChanged > FDescriptionChanged) then
+  begin
+    FDescription.Text := Source.FDescription.Text;
+    FDescriptionChanged := Source.FDescriptionChanged;
+  end;
+  if Force or (Source.FDefaultUsernameChanged > FDefaultUsernameChanged) then
+  begin
+    FDefaultUserName := Source.FDefaultUserName;
+    FDefaultUsernameChanged := Source.FDefaultUsernameChanged;
+  end;
+
+  PrefBin := FRecycleBinUUID;
+  AltBin := Source.FRecycleBinUUID;
+  if Force or (Source.FRecycleBinChanged > FRecycleBinChanged) then
+  begin
+    PrefBin := Source.FRecycleBinUUID;
+    AltBin := FRecycleBinUUID;
+    FRecycleBinEnabled := Source.FRecycleBinEnabled;
+    FRecycleBinChanged := Source.FRecycleBinChanged;
+  end;
+  if Valid(PrefBin) then FRecycleBinUUID := PrefBin
+  else if Valid(AltBin) then FRecycleBinUUID := AltBin
+  else FRecycleBinUUID := TGUID.Empty;
+
+  PrefTpl := FEntryTemplatesGroup;
+  AltTpl := Source.FEntryTemplatesGroup;
+  if Force or (Source.FEntryTemplatesGroupChanged > FEntryTemplatesGroupChanged) then
+  begin
+    PrefTpl := Source.FEntryTemplatesGroup;
+    AltTpl := FEntryTemplatesGroup;
+    FEntryTemplatesGroupChanged := Source.FEntryTemplatesGroupChanged;
+  end;
+  if Valid(PrefTpl) then FEntryTemplatesGroup := PrefTpl
+  else if Valid(AltTpl) then FEntryTemplatesGroup := AltTpl
+  else FEntryTemplatesGroup := TGUID.Empty;
+
+  // custom data carries no timestamps here: keep existing values, add missing keys
+  for Pair in Source.FCustomData do
+    if Force or not FCustomData.ContainsKey(Pair.Key) then
+      FCustomData.AddOrSetValue(Pair.Key, Pair.Value);
 end;
 
 function TKdbxFile.EmptyRecycleBin: Integer;

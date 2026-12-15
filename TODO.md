@@ -51,7 +51,7 @@ Status: **done** / **partial** / **open**.
 | Feature | Status |
 |---|---|
 | Triggers, plugins | open |
-| Sync / merge of databases | open |
+| Sync / merge of databases | done (File > Merge from file... / Synchronize with file...; `KeePassLib.Merge` like PwDatabase.MergeIn with Synchronize/KeepExisting/OverwriteExisting/OverwriteIfNewer/CreateNewUuids, deleted objects, moves, history, icons, database metadata; one undo step; item reordering (ReorderObjects) not ported; no merge option in the external-change dialog; UI not interactively tested; logic covered by `MergeTest`) |
 | Print / reports, password quality report, duplicate passwords | open |
 | URL overrides, built-in/custom URL schemes | open |
 | Options dialog (security, interface, integration), translations | open |
@@ -61,5 +61,5 @@ Status: **done** / **partial** / **open**.
 
 ## Tests
 
-* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`, `EntryListTest`
+* Console tests in `Tests\`: `CryptoTest`, `KdbxTest`, `KeyTest`, `PwGenTest`, `SearchTest`, `EntropyDlgTest`, `EntryListTest`, `MergeTest`
 * Open: automated test runner script, interactive UI tests (dialogs/context menus not tested by hand), CI

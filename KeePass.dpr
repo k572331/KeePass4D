@@ -17,6 +17,7 @@ uses
   KeePassLib.Search in 'KeePassLib\KeePassLib.Search.pas',
   KeePassLib.EntryList in 'KeePassLib\KeePassLib.EntryList.pas',
   KeePassLib.Move in 'KeePassLib\KeePassLib.Move.pas',
+  KeePassLib.Merge in 'KeePassLib\KeePassLib.Merge.pas',
   ColumnsUnit in 'Forms\ColumnsUnit.pas',
   EntryListUi in 'Forms\EntryListUi.pas',
   KeePassLib.Undo in 'KeePassLib\KeePassLib.Undo.pas',

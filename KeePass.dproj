@@ -127,6 +127,7 @@
         <DCCReference Include="KeePassLib\KeePassLib.Search.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.EntryList.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Move.pas"/>
+        <DCCReference Include="KeePassLib\KeePassLib.Merge.pas"/>
         <DCCReference Include="Forms\ColumnsUnit.pas"/>
         <DCCReference Include="Forms\EntryListUi.pas"/>
         <DCCReference Include="KeePassLib\KeePassLib.Undo.pas"/>

@@ -24,7 +24,7 @@ uses
   Vcl.ActnCtrls, Vcl.ActnMenus, Vcl.PlatformDefaultStyleActnCtrls, Vcl.StdActns,
   System.ImageList, Vcl.ImgList, Vcl.ComCtrls, Vcl.AppEvnts, System.IOUtils,
   System.UITypes, Vcl.ExtCtrls, Vcl.Clipbrd, Vcl.Menus, KeePassLib.Model, KeePassLib.Search,
-  KeePassSettings, KeePassLib.Undo,   KeePassLib.FileGuard,
+  KeePassSettings, KeePassLib.Undo,   KeePassLib.FileGuard, KeePassLib.Merge,
     KeePassLib.EntryList, KeePassLib.Move, EntryListUi;
 
 const
@@ -69,7 +69,7 @@ type
     FEntryPopup, FTreePopup: TPopupMenu;
     FPmEntry: array of TMenuItem;
     FPmGroup: array of TMenuItem;
-    FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings, FMiEmptyBin, FPmEmptyBin: TMenuItem;
+    FMiMerge, FMiSync, FMiSave, FMiSaveAs, FMiClose, FMiChangeKey, FMiDbSettings, FMiEmptyBin, FPmEmptyBin: TMenuItem;
     FMiGroup, FMiEntry: array of TMenuItem;
     FBtnAttAdd, FBtnAttRemove, FBtnAttSave: TButton;
     FTree: TTreeView;
@@ -170,6 +170,10 @@ type
     procedure ChangeKeyClick(Sender: TObject);
     procedure DbSettingsClick(Sender: TObject);
     procedure EmptyRecycleBinClick(Sender: TObject);
+    function LoadOtherDatabase(const FileName: string; SessionKeyOnly: Boolean): TKdbxFile;
+    procedure MergeFromFile(const FileName: string; Synchronize: Boolean);
+    procedure MergeClick(Sender: TObject);
+    procedure SyncClick(Sender: TObject);
     procedure CloseClick(Sender: TObject);
     procedure ExitClick(Sender: TObject);
     procedure AddGroupClick(Sender: TObject);
@@ -827,6 +831,8 @@ begin
   AddMenuItem(M, '&Open...', OpenClick, ShortCut(Ord('O'), [ssCtrl]));
   FMiSave := AddMenuItem(M, '&Save', SaveClick, ShortCut(Ord('S'), [ssCtrl]));
   FMiSaveAs := AddMenuItem(M, 'Save &as...', SaveAsClick, ShortCut(Ord('S'), [ssCtrl, ssShift]));
+  FMiMerge := AddMenuItem(M, 'Mer&ge from file...', MergeClick);
+  FMiSync := AddMenuItem(M, 'S&ynchronize with file...', SyncClick);
   FMiChangeKey := AddMenuItem(M, 'Change &master key...', ChangeKeyClick, ShortCut(Ord('M'), [ssCtrl, ssShift]));
   FMiDbSettings := AddMenuItem(M, 'Database &settings...', DbSettingsClick);
   AddMenuItem(M, '-', nil);
@@ -878,6 +884,8 @@ begin
   HasEntry := Open and (CurrentEntry <> nil);
   FMiSave.Enabled := Open;
   FMiSaveAs.Enabled := Open;
+  FMiMerge.Enabled := Open;
+  FMiSync.Enabled := Open;
   FMiChangeKey.Enabled := Open;
   FMiDbSettings.Enabled := Open;
   FMiClose.Enabled := Open;
@@ -1222,6 +1230,201 @@ end;
 procedure TMainForm.SaveAsClick(Sender: TObject);
 begin
   DoSaveAs;
+end;
+
+// Loads another database for merging. Sync always uses the session credentials (like the original);
+// merge tries them first and then asks for the other file's own credentials.
+function TMainForm.LoadOtherDatabase(const FileName: string; SessionKeyOnly: Boolean): TKdbxFile;
+var
+  Dlg: TPasswordForm;
+  Other: TKdbxFile;
+  mr: Integer;
+  Ok: Boolean;
+begin
+  Result := nil;
+  Other := TKdbxFile.Create;
+  try
+    Ok := False;
+    Screen.Cursor := crHourGlass;
+    try
+      try
+        Other.UserAccountKey := FKdbx.UserAccountKey;
+        Other.LoadFromFile(FPassword, FileName, True, FKeyFile);
+        Ok := True;
+      except
+        on E: Exception do
+          if SessionKeyOnly or not ((E is EKdbxPasswordError) or (E is EUserAccountKeyError) or
+            (E is EKeyFileError)) then
+          begin
+            if (E is EKdbxPasswordError) or (E is EUserAccountKeyError) or (E is EKeyFileError) then
+              MessageDlg('The file cannot be opened with the credentials of the open database. ' +
+                'Synchronization requires both databases to use the same master key.', mtError, [mbOk], 0)
+            else
+              MessageDlg('Cannot open database: ' + E.Message, mtError, [mbOk], 0);
+            FreeAndNil(Other);
+            Exit;
+          end;
+      end;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    if not Ok then
+    begin
+      Dlg := TPasswordForm.Create(Self);
+      try
+        Dlg.Caption := 'Merge - credentials of ' + ExtractFileName(FileName);
+        repeat
+          mr := Dlg.ShowModal;
+          if mr = mrCancel then
+          begin
+            FreeAndNil(Other);
+            Exit;
+          end;
+          Screen.Cursor := crHourGlass;
+          try
+            try
+              Other.Free;
+              Other := TKdbxFile.Create;
+              Other.UserAccountKey := Dlg.UserAccount;
+              Other.LoadFromFile(Dlg.Password, FileName, True, Dlg.KeyFile);
+              Ok := True;
+            except
+              on E: EKdbxPasswordError do
+                MessageDlg('The password and/or key file is incorrect!', mtError, [mbOk], 0);
+              on E: EUserAccountKeyError do
+                MessageDlg(E.Message, mtError, [mbOk], 0);
+              on E: EKeyFileError do
+                MessageDlg('Key file error: ' + E.Message, mtError, [mbOk], 0);
+              on E: Exception do
+              begin
+                MessageDlg('Cannot open database: ' + E.Message, mtError, [mbOk], 0);
+                FreeAndNil(Other);
+                Exit;
+              end;
+            end;
+          finally
+            Screen.Cursor := crDefault;
+          end;
+        until Ok;
+      finally
+        Dlg.Free;
+      end;
+    end;
+    Result := Other;
+    Other := nil;
+  finally
+    Other.Free;
+  end;
+end;
+
+procedure TMainForm.MergeFromFile(const FileName: string; Synchronize: Boolean);
+var
+  Other: TKdbxFile;
+  Stats: TMergeStats;
+  Sel: TPwUuid;
+  G: TPwGroup;
+  Msg: string;
+  Bin: TGUID;
+begin
+  if not FKdbx.IsOpen then Exit;
+  if not TFile.Exists(FileName) then
+  begin
+    MessageDlg('The file does not exist:' + sLineBreak + FileName, mtError, [mbOk], 0);
+    Exit;
+  end;
+  if (FFileName <> '') and SameText(TPath.GetFullPath(FileName), TPath.GetFullPath(FFileName)) then
+  begin
+    MessageDlg('Choose a different file than the open database.', mtInformation, [mbOk], 0);
+    Exit;
+  end;
+  Other := LoadOtherDatabase(FileName, Synchronize);
+  if Other = nil then Exit;
+  try
+    Sel := TPwUuid.Empty;
+    if CurrentGroup <> nil then Sel := CurrentGroup.Uuid;
+    PushUndo(IfThen(Synchronize, 'Synchronize with file', 'Merge from file'));
+    try
+      Stats := MergeKdbx(FKdbx, Other, mmSynchronize);
+    except
+      on E: Exception do
+      begin
+        Bin := FKdbx.RecycleBinUUID;
+        FUndo.Undo(FKdbx.Database, Bin);
+        FUndo.Discard;
+        FillTree;
+        UpdateUi;
+        MessageDlg('Merge failed: ' + E.Message, mtError, [mbOk], 0);
+        Exit;
+      end;
+    end;
+    if Stats.Changed then
+    begin
+      FSearchActive := False;
+      FSearchParams := TPwSearchParams.Default;
+      FillTree;
+      G := FKdbx.Database.RootGroup.FindGroup(Sel);
+      if G = nil then G := FKdbx.Database.RootGroup;
+      FTree.Selected := FindNode(FTree, G);
+      ShowGroup(nil);
+      MarkDirty;
+    end
+    else
+      DiscardUndo;
+    Msg := Stats.Summary;
+    if Synchronize then
+    begin
+      if not DoSave then
+      begin
+        MessageDlg(Msg + sLineBreak + sLineBreak + 'Synchronization incomplete: the open database was not saved.',
+          mtWarning, [mbOk], 0);
+        Exit;
+      end;
+      try
+        TFile.Copy(FFileName, FileName, True);
+      except
+        on E: Exception do
+        begin
+          MessageDlg(Msg + sLineBreak + sLineBreak + 'Cannot write ' + FileName + ': ' + E.Message,
+            mtWarning, [mbOk], 0);
+          Exit;
+        end;
+      end;
+      Msg := Msg + sLineBreak + sLineBreak + 'Both files were saved.';
+    end;
+    MessageDlg(Msg, mtInformation, [mbOk], 0);
+  finally
+    Other.Free;
+  end;
+end;
+
+procedure TMainForm.MergeClick(Sender: TObject);
+var
+  Dlg: TOpenDialog;
+begin
+  if not FKdbx.IsOpen then Exit;
+  Dlg := TOpenDialog.Create(Self);
+  try
+    Dlg.Title := 'Merge from file';
+    Dlg.Filter := 'KeePass databases (*.kdbx)|*.kdbx|All files (*.*)|*.*';
+    if Dlg.Execute then MergeFromFile(Dlg.FileName, False);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TMainForm.SyncClick(Sender: TObject);
+var
+  Dlg: TOpenDialog;
+begin
+  if not FKdbx.IsOpen then Exit;
+  Dlg := TOpenDialog.Create(Self);
+  try
+    Dlg.Title := 'Synchronize with file';
+    Dlg.Filter := 'KeePass databases (*.kdbx)|*.kdbx|All files (*.*)|*.*';
+    if Dlg.Execute then MergeFromFile(Dlg.FileName, True);
+  finally
+    Dlg.Free;
+  end;
 end;
 
 procedure TMainForm.CloseClick(Sender: TObject);
